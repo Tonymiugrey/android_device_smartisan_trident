@@ -467,4 +467,5 @@
 
     <!-- Use the original SOS presentation for standard platform alert dialogs. -->
     <bool name="config_smartisanAlertDialogsEnabled">true</bool>
+    <bool name="config_smartisanScrollPhysicsEnabled">true</bool>
 </resources>
