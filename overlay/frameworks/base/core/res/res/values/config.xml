@@ -465,4 +465,6 @@
     <dimen name="status_bar_height_portrait">82px</dimen>
     <dimen name="status_bar_height_landscape">24dp</dimen>
 
+    <!-- Use the original SOS presentation for standard platform alert dialogs. -->
+    <bool name="config_smartisanAlertDialogsEnabled">true</bool>
 </resources>
