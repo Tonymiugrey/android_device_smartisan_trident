@@ -25,5 +25,6 @@
 
     <!-- Doze: does this device support STATE_DOZE_SUSPEND?  -->
     <bool name="doze_suspend_display_state_supported">true</bool>
+    <bool name="config_smartisanShutdownAuthentication">true</bool>
 </resources>
 
