@@ -462,3 +462,9 @@ PRODUCT_PACKAGES += \
 
 # Inherit the proprietary files
 $(call inherit-product, vendor/smartisan/trident/trident-vendor.mk)
+
+# Smartisan system UI runtime and integration verification.
+PRODUCT_PACKAGES += \
+    SmartisanUiRuntime \
+    SmartisanUiRuntimeProbe \
+    SmartisanUiCatalog
