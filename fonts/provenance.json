@@ -3,8 +3,8 @@
   "source_config": "sources/references/roms/darwin-8.5.3/filesystem/system/system/etc/fonts.xml",
   "source_config_sha256": "6508458524c01fdf720eb62124f2c6e70ccc07eb199826b4a72d79bd52290759",
   "destination_config": "device/smartisan/trident/fonts/fonts_customization.xml",
-  "loading": "Android 15 SystemFonts OEM_XML and FontListParser same-name family replacement",
-  "fallback": "Only the named sans-serif family is customized. Android 15 system fallback families and existing aliases are loaded by FontListParser.",
+  "loading": "Android 15 OEM named family plus opt-in new-default-fallback-family entries in FontCustomizationParser and FontListParser",
+  "fallback": "Original default, elegant and compact available-font families precede modern system fallback families in document order. Existing named families and aliases remain loaded by the platform parser.",
   "font_license_metadata": "Original font name table points to FounderType authorization terms. These proprietary ROM assets retain their original metadata and are not covered by source-code Apache-2.0 headers.",
   "files": [
     {
@@ -69,5 +69,74 @@
       "rubik-medium",
       "rubik-bold"
     ]
-  }
+  },
+  "fallback_families": [
+    {
+      "variant": "default",
+      "fonts": [
+        {
+          "file": "Smartisan_Compact-Thin.otf",
+          "weight": 100,
+          "style": "normal"
+        },
+        {
+          "file": "Smartisan_Compact-Light.otf",
+          "weight": 300,
+          "style": "normal"
+        },
+        {
+          "file": "Smartisan_Compact-Regular.otf",
+          "weight": 400,
+          "style": "normal"
+        },
+        {
+          "file": "Smartisan_Compact-Medium.otf",
+          "weight": 500,
+          "style": "normal"
+        },
+        {
+          "file": "Smartisan_Compact-Heavy.otf",
+          "weight": 900,
+          "style": "normal"
+        },
+        {
+          "file": "Smartisan_Compact-Bold.otf",
+          "weight": 700,
+          "style": "normal"
+        }
+      ],
+      "omitted_missing_files": []
+    },
+    {
+      "variant": "elegant",
+      "fonts": [
+        {
+          "file": "Smartisan_Compact-Regular.otf",
+          "weight": 400,
+          "style": "normal"
+        }
+      ],
+      "omitted_missing_files": [
+        "Smartisan_Compact-Bold2.otf"
+      ]
+    },
+    {
+      "variant": "compact",
+      "fonts": [
+        {
+          "file": "Smartisan_Compact-Regular.otf",
+          "weight": 400,
+          "style": "normal"
+        },
+        {
+          "file": "Smartisan_Compact-Bold.otf",
+          "weight": 700,
+          "style": "normal"
+        }
+      ],
+      "omitted_missing_files": []
+    }
+  ],
+  "fallback_evidence": "sources/references/analysis/darwin-8.5.3/font-fallback-20261109/independent/",
+  "pairing": "This configuration requires the framework parser extension in the same integrated ROM."
 }

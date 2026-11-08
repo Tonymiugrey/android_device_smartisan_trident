@@ -10,6 +10,23 @@
         <font weight="700" style="normal" postScriptName="SmartisanCompactCNS-Bold">Smartisan_Compact-Bold.otf</font>
     </family>
 
+    <!-- Original global fallback order, including available compact/elegant variants. -->
+    <family customizationType="new-default-fallback-family">
+        <font weight="100" style="normal" postScriptName="SmartisanCompactCNS-Thin">Smartisan_Compact-Thin.otf</font>
+        <font weight="300" style="normal" postScriptName="SmartisanCompactCNS-Light">Smartisan_Compact-Light.otf</font>
+        <font weight="400" style="normal" postScriptName="SmartisanCompactCNS-Regular">Smartisan_Compact-Regular.otf</font>
+        <font weight="500" style="normal" postScriptName="SmartisanCompactCNS-Medium">Smartisan_Compact-Medium.otf</font>
+        <font weight="900" style="normal" postScriptName="SmartisanCompactCNS-Heavy">Smartisan_Compact-Heavy.otf</font>
+        <font weight="700" style="normal" postScriptName="SmartisanCompactCNS-Bold">Smartisan_Compact-Bold.otf</font>
+    </family>
+    <family customizationType="new-default-fallback-family" variant="elegant">
+        <font weight="400" style="normal" postScriptName="SmartisanCompactCNS-Regular">Smartisan_Compact-Regular.otf</font>
+    </family>
+    <family customizationType="new-default-fallback-family" variant="compact">
+        <font weight="400" style="normal" postScriptName="SmartisanCompactCNS-Regular">Smartisan_Compact-Regular.otf</font>
+        <font weight="700" style="normal" postScriptName="SmartisanCompactCNS-Bold">Smartisan_Compact-Bold.otf</font>
+    </family>
+
     <!-- Preserve existing LOS named families and aliases. -->
     <family customizationType="new-named-family" name="lato">
         <font weight="400" style="normal">Lato-Regular.ttf</font>
