@@ -467,4 +467,5 @@ $(call inherit-product, vendor/smartisan/trident/trident-vendor.mk)
 PRODUCT_PACKAGES += \
     SmartisanUiRuntime \
     SmartisanUiRuntimeProbe \
+    SmartisanUiComposeDemo \
     SmartisanUiCatalog
