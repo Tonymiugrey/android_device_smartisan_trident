@@ -469,3 +469,14 @@ PRODUCT_PACKAGES += \
     SmartisanUiRuntimeProbe \
     SmartisanUiComposeDemo \
     SmartisanUiCatalog
+
+# Original SOS default font family with Android 15 fallback and alias handling.
+PRODUCT_PACKAGES += SmartisanFontsConfig
+
+PRODUCT_COPY_FILES += \
+    vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Thin.otf:$(TARGET_COPY_OUT_PRODUCT)/fonts/Smartisan_Compact-Thin.otf \
+    vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Light.otf:$(TARGET_COPY_OUT_PRODUCT)/fonts/Smartisan_Compact-Light.otf \
+    vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Regular.otf:$(TARGET_COPY_OUT_PRODUCT)/fonts/Smartisan_Compact-Regular.otf \
+    vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Medium.otf:$(TARGET_COPY_OUT_PRODUCT)/fonts/Smartisan_Compact-Medium.otf \
+    vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Heavy.otf:$(TARGET_COPY_OUT_PRODUCT)/fonts/Smartisan_Compact-Heavy.otf \
+    vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Bold.otf:$(TARGET_COPY_OUT_PRODUCT)/fonts/Smartisan_Compact-Bold.otf

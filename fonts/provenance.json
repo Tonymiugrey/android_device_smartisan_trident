@@ -1,0 +1,73 @@
+{
+  "reference": "R2 SOS 8.5.3 default sans-serif family, M01 common UI baseline",
+  "source_config": "sources/references/roms/darwin-8.5.3/filesystem/system/system/etc/fonts.xml",
+  "source_config_sha256": "6508458524c01fdf720eb62124f2c6e70ccc07eb199826b4a72d79bd52290759",
+  "destination_config": "device/smartisan/trident/fonts/fonts_customization.xml",
+  "loading": "Android 15 SystemFonts OEM_XML and FontListParser same-name family replacement",
+  "fallback": "Only the named sans-serif family is customized. Android 15 system fallback families and existing aliases are loaded by FontListParser.",
+  "font_license_metadata": "Original font name table points to FounderType authorization terms. These proprietary ROM assets retain their original metadata and are not covered by source-code Apache-2.0 headers.",
+  "files": [
+    {
+      "source": "sources/references/roms/darwin-8.5.3/filesystem/system/system/fonts/Smartisan_Compact-Thin.otf",
+      "destination": "sources/lineage-22.2/vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Thin.otf",
+      "sha256": "ae823fbbe460766f70d20fa54a36527b0c401cee9be24948b80eea4b565799fa",
+      "weight": 100,
+      "style": "normal",
+      "postscript_name": "SmartisanCompactCNS-Thin"
+    },
+    {
+      "source": "sources/references/roms/darwin-8.5.3/filesystem/system/system/fonts/Smartisan_Compact-Light.otf",
+      "destination": "sources/lineage-22.2/vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Light.otf",
+      "sha256": "15cf2533a1204beec71709609ad08194afad9f0f44ef5f7c17d02a295647a4ef",
+      "weight": 300,
+      "style": "normal",
+      "postscript_name": "SmartisanCompactCNS-Light"
+    },
+    {
+      "source": "sources/references/roms/darwin-8.5.3/filesystem/system/system/fonts/Smartisan_Compact-Regular.otf",
+      "destination": "sources/lineage-22.2/vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Regular.otf",
+      "sha256": "785eae89c85eb8aabbe6046fab72021337ce332d3eaec2a43fa9db8e702c9613",
+      "weight": 400,
+      "style": "normal",
+      "postscript_name": "SmartisanCompactCNS-Regular"
+    },
+    {
+      "source": "sources/references/roms/darwin-8.5.3/filesystem/system/system/fonts/Smartisan_Compact-Medium.otf",
+      "destination": "sources/lineage-22.2/vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Medium.otf",
+      "sha256": "92ebf924a5d6181b50a68583ce4a10e173b772c47d0b173f57ae7144b4db79eb",
+      "weight": 500,
+      "style": "normal",
+      "postscript_name": "SmartisanCompactCNS-Medium"
+    },
+    {
+      "source": "sources/references/roms/darwin-8.5.3/filesystem/system/system/fonts/Smartisan_Compact-Heavy.otf",
+      "destination": "sources/lineage-22.2/vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Heavy.otf",
+      "sha256": "bbfdf616fceccc4030175ba7e7b16ed0befc330c9d21ea7f09e94a56b1f695fe",
+      "weight": 900,
+      "style": "normal",
+      "postscript_name": "SmartisanCompactCNS-Heavy"
+    },
+    {
+      "source": "sources/references/roms/darwin-8.5.3/filesystem/system/system/fonts/Smartisan_Compact-Bold.otf",
+      "destination": "sources/lineage-22.2/vendor/smartisan/trident/proprietary/product/fonts/Smartisan_Compact-Bold.otf",
+      "sha256": "226aecf336303734faf5fbd7f127323ead3b48b914907f92eb4f9cad0fc5c102",
+      "weight": 700,
+      "style": "normal",
+      "postscript_name": "SmartisanCompactCNS-Bold"
+    }
+  ],
+  "retained_configuration": {
+    "source": "packages/overlays/Lineage/fonts/etc/fonts_customization.xml",
+    "sha256": "5abdc040977c0f6636b2618cebc4eca2db2d61ebf8d6990598e41d52c60f97eb",
+    "families": [
+      "lato",
+      "rubik"
+    ],
+    "aliases": [
+      "lato-medium",
+      "lato-bold",
+      "rubik-medium",
+      "rubik-bold"
+    ]
+  }
+}
