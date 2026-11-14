@@ -29,5 +29,6 @@
     <!-- Original SOS power panel rendered with system shared UI controls. -->
     <bool name="config_smartisanGlobalActions">true</bool>
     <bool name="config_smartisanStatusBar">true</bool>
+    <bool name="config_smartisanStatusBarCenterClock">false</bool>
 </resources>
 
