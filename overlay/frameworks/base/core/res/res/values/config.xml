@@ -469,4 +469,5 @@
     <bool name="config_smartisanAlertDialogsEnabled">true</bool>
     <bool name="config_smartisanScrollPhysicsEnabled">true</bool>
     <bool name="config_smartisanStatusBarScrollToTopEnabled">true</bool>
+    <bool name="config_smartisanNotificationTemplatesEnabled">true</bool>
 </resources>
