@@ -30,5 +30,7 @@
     <bool name="config_smartisanGlobalActions">true</bool>
     <bool name="config_smartisanStatusBar">true</bool>
     <bool name="config_smartisanStatusBarCenterClock">false</bool>
+    <!-- Shared status-bar consumers must fit the original signal canvases. -->
+    <dimen name="status_bar_system_icons_height">22dp</dimen>
 </resources>
 

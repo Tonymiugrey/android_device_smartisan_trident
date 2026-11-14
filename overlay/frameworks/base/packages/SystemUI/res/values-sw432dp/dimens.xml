@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Original status-bar canvas height, matching SystemUI Smartisan dimensions. -->
+    <dimen name="status_bar_system_icons_height">32px</dimen>
+</resources>
