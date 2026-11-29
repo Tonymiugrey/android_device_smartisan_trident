@@ -640,6 +640,7 @@ public class FileProvider {
     accessibility_helper = "com/smartisan/gallery/app/AccessibilityView$GalleryAccessibilityHelper.smali"
     media_receiver = "com/smartisanos/picture/service/ServiceReceiver.smali"
     status_bar_receiver = "com/smartisan/gallery/ui/StatusBarClickEvent.smali"
+    album_move_task = "com/smartisan/gallery/app/MovePhotosTask.smali"
 
     def adapt_gallery_runtime(tree):
         old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
@@ -824,9 +825,68 @@ public class FileProvider {
     return-object v0
 .end method""")
 
+        # Modern MediaProvider can retain the original row and change its path
+        # during rename. The R2 post-move delete by that ID would remove the
+        # destination. Scan both paths after the stock move and metadata pass.
+        move_task = "Lcom/smartisan/gallery/app/MovePhotosTask;"
+
+        def retain_media_store_rename(body):
+            start = body.index("    .line 2\n")
+            end = body.index("    const/4 p1, 0x1\n", start)
+            assert "->updateGalleryPath(ILjava/lang/String;)V" in body[start:end]
+            return body[:start] + body[end:]
+
+        def reconcile_moved_files(body):
+            start = body.index("    :cond_164\n")
+            end = body.index("    :catch_1df\n", start)
+            assert "->getContent(Landroid/content/Context;I)Landroid/content/ContentValues;" in body[start:end]
+            body = body[:start] + """    :cond_164
+    if-nez v6, :has_media_id
+    const-string v6, "0"
+    :has_media_id
+    invoke-virtual {v2, v6}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
+    invoke-virtual {v0}, Ljava/io/File;->getPath()Ljava/lang/String;
+    move-result-object v7
+    invoke-virtual {v4, v6, v7}, Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+
+    invoke-virtual {v3, v11}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    invoke-virtual {v3, v7}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    goto :goto_207
+
+""" + body[end:]
+            start = body.index("    .line 48\n")
+            end = body.index("    .line 50\n", start)
+            assert "->removeData(Ljava/util/HashSet;Ljava/util/HashMap;)V" in body[start:end]
+            return body[:start] + "    :cond_221\n" + body[end:].replace("    :cond_22a\n", "", 1)
+
+        def scan_moved_paths(body):
+            assert "->add(Ljava/util/ArrayList;)V" in body
+            return f""".method private addData(Ljava/util/ArrayList;)V
+    .registers 6
+
+    iget-object v0, p0, {move_task}->mActivity:Lcom/smartisan/gallery/app/GalleryActivity;
+    invoke-interface {{v0}}, Lcom/smartisan/gallery/app/GalleryContext;->getAndroidContext()Landroid/content/Context;
+    move-result-object v0
+
+    invoke-virtual {{p1}}, Ljava/util/ArrayList;->size()I
+    move-result v1
+    new-array v1, v1, [Ljava/lang/String;
+    invoke-virtual {{p1, v1}}, Ljava/util/ArrayList;->toArray([Ljava/lang/Object;)[Ljava/lang/Object;
+    move-result-object v1
+    check-cast v1, [Ljava/lang/String;
+    const/4 v2, 0x0
+    invoke-static {{v0, v1, v2, v2}}, Landroid/media/MediaScannerConnection;->scanFile(Landroid/content/Context;[Ljava/lang/String;[Ljava/lang/String;Landroid/media/MediaScannerConnection$OnScanCompletedListener;)V
+    return-void
+.end method"""
+
+        path = tree / album_move_task
+        edit(path, "moveFile(ILjava/io/File;Ljava/io/File;)Z", retain_media_store_rename)
+        edit(path, "moveInNewThread(Ljava/util/ArrayList;Ljava/lang/String;)V", reconcile_moved_files)
+        edit(path, "addData(Ljava/util/ArrayList;)V", scan_moved_paths)
+
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
                        media_receiver, video_player, status_bar_receiver, media_sync, gallery_view,
-                       storage_utils}
+                       storage_utils, album_move_task}
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
             work, dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
     # The first stock DEX already uses every field index. Load the additions in
