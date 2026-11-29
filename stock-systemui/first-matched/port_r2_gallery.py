@@ -394,6 +394,7 @@ public class FileProvider {
     video_player = "com/smartisan/gallery/ui/MediaPlayerWrapper.smali"
     storage_paths = "b/a/l/r.smali"
     media_sync = "com/smartisanos/gallery/data/DatabaseSyncService.smali"
+    gallery_view = "com/smartisan/gallery/app/Gallery.smali"
 
     def list_removable_storage(body):
         start = body.index('    const-string v0, "android.os.storage.StorageVolume"')
@@ -645,8 +646,36 @@ public class FileProvider {
                      '"%1$s IN (?, ?) AND is_pending = 0 AND is_trashed = 0"',
                  ))
 
+        def use_stock_single_item_when_album_unavailable(body):
+            anchor = '    const-string v0, "treat-back-as-up"'
+            # Gallery has already verified the item. PhotoPage builds its stock
+            # single-item adapter when the optional album path is absent.
+            return replace_once(body, anchor, """    const-string v6, "media-set-path"
+
+    invoke-virtual {v2, v6}, Landroid/os/Bundle;->getString(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v7
+    if-eqz v7, :view_album_ready
+
+    invoke-virtual {p0}, Lcom/smartisan/gallery/app/AbstractGalleryActivity;->getDataManager()Lcom/smartisan/gallery/data/DataManager;
+    move-result-object v8
+    invoke-virtual {v8, v7}, Lcom/smartisan/gallery/data/DataManager;->getMediaSet(Ljava/lang/String;)Lcom/smartisan/gallery/data/MediaSet;
+    move-result-object v7
+    if-nez v7, :view_album_ready
+
+    invoke-virtual {v2, v6}, Landroid/os/Bundle;->remove(Ljava/lang/String;)V
+    invoke-virtual {p0}, Lcom/smartisan/gallery/app/AbstractGalleryActivity;->getTabState()Lcom/smartisan/gallery/app/TabState;
+    move-result-object v7
+    const/4 v8, 0x0
+    invoke-virtual {v7, v8}, Lcom/smartisan/gallery/app/TabState;->setCameraRollState(Z)V
+
+    :view_album_ready
+""" + anchor)
+
+        edit(tree / gallery_view, "startViewAction(Landroid/content/Intent;)V",
+             use_stock_single_item_when_album_unavailable)
+
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
-                       media_receiver, video_player, status_bar_receiver, media_sync}
+                       media_receiver, video_player, status_bar_receiver, media_sync, gallery_view}
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
             work, dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
     # The first stock DEX already uses every field index. Load the additions in
