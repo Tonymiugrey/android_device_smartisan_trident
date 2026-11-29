@@ -703,6 +703,7 @@ public class FileProvider {
     media_receiver = "com/smartisanos/picture/service/ServiceReceiver.smali"
     status_bar_receiver = "com/smartisan/gallery/ui/StatusBarClickEvent.smali"
     album_move_task = "com/smartisan/gallery/app/MovePhotosTask.smali"
+    navigation_insets = "org/opensmartisanos/gallery/r2/R2GalleryNavigationInsets.smali"
 
     def adapt_gallery_runtime(tree):
         old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
@@ -955,9 +956,30 @@ public class FileProvider {
         edit(path, "addData(Ljava/util/ArrayList;)V", scan_moved_paths)
         use_shared_album_dialog(tree, replace_once)
 
+        def dispatch_remaining_navigation_insets(body):
+            # The fixed Gallery input embeds the old Java adapter. As in the
+            # updated source, child layouts receive insets relative to padding.
+            body = replace_once(body, "    .registers 8", "    .registers 10")
+            body = replace_once(body, """    iget v0, v0, Landroid/graphics/Insets;->bottom:I
+
+    add-int/2addr p3, v0""", """    iget v2, v0, Landroid/graphics/Insets;->bottom:I
+
+    add-int/2addr p3, v2""")
+            return replace_once(body, "    return-object p5", """    iget v1, v0, Landroid/graphics/Insets;->left:I
+    iget v2, v0, Landroid/graphics/Insets;->right:I
+    iget v3, v0, Landroid/graphics/Insets;->bottom:I
+    const/4 v0, 0x0
+    invoke-virtual {p5, v1, v0, v2, v3}, Landroid/view/WindowInsets;->inset(IIII)Landroid/view/WindowInsets;
+    move-result-object v0
+    return-object v0""")
+
+        edit(tree / navigation_insets,
+             "lambda$install$0(IIIILandroid/view/View;Landroid/view/WindowInsets;)Landroid/view/WindowInsets;",
+             dispatch_remaining_navigation_insets)
+
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
                        media_receiver, video_player, status_bar_receiver, media_sync, gallery_view,
-                       storage_utils, album_move_task}
+                       storage_utils, album_move_task, navigation_insets}
     runtime_changes.update(f"com/smartisan/gallery/app/InputBucketDialog{suffix}.smali"
                            for suffix in ("", "$1", "$2", "$8"))
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,

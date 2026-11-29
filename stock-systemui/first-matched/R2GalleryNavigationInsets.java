@@ -24,7 +24,7 @@ public final class R2GalleryNavigationInsets {
             Insets navigation = insets.getInsets(WindowInsets.Type.navigationBars());
             view.setPadding(left + navigation.left, top, right + navigation.right,
                     bottom + navigation.bottom);
-            return insets;
+            return insets.inset(navigation.left, 0, navigation.right, navigation.bottom);
         });
         content.requestApplyInsets();
     }
