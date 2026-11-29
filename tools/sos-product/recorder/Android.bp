@@ -4,7 +4,14 @@ android_app_import {
     filename: "R1DarwinScreenRecorder.apk",
     default_dev_cert: true,
     system_ext_specific: true,
-    required: ["r2-foundation-recorder-default-permissions"],
+    required: [
+        "r2-foundation-recorder-default-permissions",
+        "r2-foundation-resource-path",
+        "r2-foundation-shared-library",
+        "SmartisanR2FoundationFramework",
+    ],
+    // The prebuilt declares the original widget library by its runtime name.
+    enforce_uses_libs: false,
     dex_preopt: { enabled: false },
 }
 

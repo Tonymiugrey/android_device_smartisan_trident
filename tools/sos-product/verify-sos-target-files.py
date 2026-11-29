@@ -85,12 +85,35 @@ def check_resolver_resources(outer, member, scratch, resolver_framework):
         assert not changed, (member, "Resource IDs differ from resolver build", changed[:20])
 
 
+def check_recorder_audio(outer, member, scratch):
+    check_dex_classes(outer, member, (
+        b"Lcom/smartisanos/screenrecorder/a15/DarwinAudioRecording;",
+        b"Lcom/smartisanos/screenrecorder/phone/ui/ScreenRecorderSettings;",
+    ))
+    aapt2 = Path(__file__).resolve().parents[5] / "out/host/linux-x86/bin/aapt2"
+    with tempfile.TemporaryDirectory(prefix="recorder-audio-", dir=scratch) as folder:
+        apk = Path(folder) / "recorder.apk"
+        with outer.open(member) as source, apk.open("wb") as destination:
+            shutil.copyfileobj(source, destination)
+        manifest = subprocess.check_output(
+            [aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk], text=True)
+    for name in ("RECORD_AUDIO", "FOREGROUND_SERVICE_MICROPHONE"):
+        assert f'"android.permission.{name}"' in manifest, name
+    for name in ("ScreenRecorderSettings", "OptionsActivity", "CountDownActivity",
+                 "ActivityPermissionActivity"):
+        assert re.search(r'android:name\([^)]*\)="[^"]*\.' + name + r'"', manifest), name
+    assert re.search(r"foregroundServiceType\([^)]*\)=0x0*a0\b", manifest, re.I), member
+    assert '"smartisanos.folder"' in manifest, member
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target_files", type=Path)
     parser.add_argument("release_inputs", type=Path)
     parser.add_argument("--resolver-framework", type=Path,
                         help="framework-res.apk used to assemble the resolver JAR")
+    parser.add_argument("--require-recorder-audio", action="store_true",
+                        help="require the stock recorder settings and audio implementation")
     args = parser.parse_args()
     with ZipFile(args.target_files) as package:
         names = set(package.namelist())
@@ -124,6 +147,8 @@ def main():
             read_package(package, name, args.release_inputs / source, core_only)
         check_dex_classes(package, gallery, (b"Lcom/android/gallery3d/photoeditor/StockPhotoEditorShare;",))
         check_dex_classes(package, library, (
+            b"Lsmartisanos/api/VibratorSmt;",
+            b"Lsmartisanos/api/ViewSmt;",
             b"Lsmartisanos/api/IntentSmt;",
             b"Lsmartisanos/api/StockIntentExtras;",
             b"Lsmartisanos/view/animation/TweenInterpolator;",
@@ -142,9 +167,10 @@ def main():
             b"Landroid/app/SmartisanResolverRecommendations;",
         ))
         check_dex_classes(package, services, (b"Lcom/android/server/pm/SmartisanShareRecommendations;",))
-        check_resolver_resources(package, framework_res,
-                                 os.environ.get("R1_BUILD_SCRATCH", args.target_files.parent),
-                                 args.resolver_framework)
+        scratch = os.environ.get("R1_BUILD_SCRATCH", args.target_files.parent)
+        check_resolver_resources(package, framework_res, scratch, args.resolver_framework)
+        if args.require_recorder_audio:
+            check_recorder_audio(package, recorder, scratch)
         library_xml = installed(*(f"{p}/etc/permissions/r2-foundation-smartisanos.folder.xml"
                                   for p in ext))
         defaults = installed(*(f"{p}/etc/default-permissions/r2-foundation-recorder-default-permissions.xml"

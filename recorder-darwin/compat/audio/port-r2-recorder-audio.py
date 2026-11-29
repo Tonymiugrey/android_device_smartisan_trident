@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Restore the stock R2 recorder settings and connect its audio modes on Android 15."""
+
+import argparse
+from hashlib import file_digest
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from zipfile import ZipFile
+
+
+HERE = Path(__file__).resolve().parent
+FIRST_MATCHED = HERE.parents[2] / "stock-systemui/first-matched"
+sys.path.insert(0, str(FIRST_MATCHED))
+from port_r2_gallery import (AAPT, ANDROID, MANIFEST, SIGNATURE, attribute,
+                             canonical_smali_digest, name_of, prepare_manifest,
+                             set_boolean, use_folder_system_library)
+from port_shortcuts_location import JAVA, SMALI, disassemble, edit, replace_once
+
+
+STOCK_DIGEST = "84db15083e322f265867de2137d6cfe380b7ddb4cf15d8c84e0fbc49cc5ab71c"
+RELEASE_DIGEST = "00778d3f74493b9f2a6b7e33837d1ee9e53b68a2a3683fb94c0ce834fe45e837"
+PACKAGE = "com.smartisanos.screenrecorder"
+SETTINGS = PACKAGE.replace(".", "/") + "/phone/ui/ScreenRecorderSettings"
+BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
+BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
+                "DarwinAudioRecording", "DarwinRecorderResources"}
+RESOURCE_LOADER = Path("org/opensmartisanos/gallery/r2/StockGalleryResources.smali")
+STOCK_ACTIVITIES = {
+    Path(PACKAGE.replace(".", "/") + "/phone/ui/BaseActivity.smali"): "android/app/Activity",
+    Path(PACKAGE.replace(".", "/") + "/permission/ActivityPermissionActivity.smali"):
+        PACKAGE.replace(".", "/") + "/permission/PermissionsActivity",
+}
+
+
+def update_manifest(root, stock_manifest):
+    from frameworks.base.tools.aapt2.Resources_pb2 import XmlNode
+
+    stock = XmlNode.FromString(stock_manifest).element
+    app, = [node.element for node in root.child if node.element.name == "application"]
+    source, = [node.element for node in stock.child if node.element.name == "application"]
+    names = {f"{PACKAGE}.{suffix}" for suffix in (
+        "phone.ui.ScreenRecorderSettings", "phone.ui.OptionsActivity",
+        "phone.ui.CountDownActivity", "permission.ActivityPermissionActivity")}
+    assert not names & {name_of(node.element) for node in app.child}
+    for record in source.child:
+        if record.element.name == "activity" and name_of(record.element) in names:
+            entry = app.child.add()
+            entry.CopyFrom(record)
+            names.remove(name_of(record.element))
+            set_boolean(entry.element, "exported", 0x01010010, False)
+    assert not names, names
+
+    for permission in ("RECORD_AUDIO", "FOREGROUND_SERVICE_MICROPHONE", "WRITE_SETTINGS"):
+        entry = root.child.add().element
+        entry.name = "uses-permission"
+        entry.attribute.add(namespace_uri=ANDROID, name="name", resource_id=0x01010003,
+                            value=f"android.permission.{permission}")
+    service, = [node.element for node in app.child
+                if node.element.name == "service"
+                and name_of(node.element) == ".a15.DarwinProjectionService"]
+    types = attribute(service, "foregroundServiceType")
+    assert types.compiled_item.prim.int_hexadecimal_value == 0x20
+    types.value = "mediaProjection|microphone"
+    types.compiled_item.prim.int_hexadecimal_value = 0xA0
+    use_folder_system_library(root)
+
+
+def adapt_settings(tree):
+    settings = tree / (SETTINGS + ".smali")
+
+    def on_create(code):
+        flag = """    const-string v0, "feature_audioo_internal_recording"
+
+    .line 108
+    invoke-static {v0}, Lcom/smartisanos/screenrecorder/utils/Utils;->isFeatureEnabled(Ljava/lang/String;)Z
+
+    move-result v0"""
+        code = replace_once(code, flag, "    const/4 v0, 0x1")
+        register = (f"    invoke-virtual {{p0, v0, p1}}, L{SETTINGS};->"
+                    "registerReceiver(Landroid/content/BroadcastReceiver;"
+                    "Landroid/content/IntentFilter;)Landroid/content/Intent;")
+        assert code.count(register) == 2
+        return code.replace(register,
+            f"    const/4 v1, 0x4\n\n    invoke-virtual {{p0, v0, p1, v1}}, L{SETTINGS};->"
+            "registerReceiver(Landroid/content/BroadcastReceiver;"
+            "Landroid/content/IntentFilter;I)Landroid/content/Intent;")
+
+    def existing_permission(code):
+        old = "    if-ne v0, v1, :cond_1d"
+        return replace_once(code, old, f"""    if-eq v0, v1, :check_record_audio
+
+    sget v1, L{SETTINGS};->RECORD_SOUND_MEDIA:I
+
+    if-ne v0, v1, :cond_1d
+
+    :check_record_audio""")
+
+    def settings_state(code):
+        # The R1 product does not include R2's wired Boston service. The original
+        # handset branch, including its separate wireless TNT check, remains.
+        start = code.index("    .line 408\n")
+        stop = code.index("    .line 424\n", start)
+        removed = code[start:stop]
+        assert "->isBostonConnected()" in removed and "->isVuartConnected()" in removed
+        assert code.count(":cond_ae") == 2
+        return code[:start] + '    const-string v1, "ScreenRecorderSettings"\n\n' + code[stop:]
+
+    def dock_receiver(code):
+        start = code.index("    .line 193\n")
+        stop = code.index("    :cond_59\n", start) + len("    :cond_59\n")
+        assert "->isBostonConnected()" in code[start:stop]
+        assert "->isPcMode(" in code[start:stop]
+        return code[:start] + code[stop:]
+
+    edit(settings, "onCreate(Landroid/os/Bundle;)V", on_create)
+    edit(settings, "checkSoundPermission()V", existing_permission)
+    edit(settings, "updateSettingsState()V", settings_state)
+    edit(settings.with_name(settings.stem + "$2.smali"),
+         "onReceive(Landroid/content/Context;Landroid/content/Intent;)V", dock_receiver)
+    stock_log = "Lsmartisanos/util/LogTag;->d(Ljava/lang/String;Ljava/lang/String;)V"
+    android_log = "Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I"
+    for path, calls in ((settings, 2), (settings.with_name(settings.stem + "$4.smali"), 1)):
+        code = path.read_text()
+        assert code.count(stock_log) == calls
+        path.write_text(code.replace(stock_log, android_log))
+    for member, parent in STOCK_ACTIVITIES.items():
+        activity = tree / member
+        code = activity.read_text()
+        assert ".super L" + parent + ";" in code
+        assert " attachBaseContext(" not in code
+        activity.write_text(code + f"""
+.method protected attachBaseContext(Landroid/content/Context;)V
+    .registers 2
+
+    invoke-super {{p0, p1}}, L{parent};->attachBaseContext(Landroid/content/Context;)V
+
+    invoke-static {{p1}}, L{BRIDGE}/DarwinRecorderResources;->install(Landroid/content/Context;)V
+
+    return-void
+.end method
+""")
+
+
+def compile_bridge(work):
+    stubs = work / "stubs"
+    stubs.mkdir()
+    # Compile against the stock DEX's public method and field descriptors.
+    # The actual implementations remain in the imported APK.
+    (stubs / "DatabaseUtils.java").write_text(f"""package {PACKAGE}.utils;
+import android.content.Context;
+public class DatabaseUtils {{
+    public static native DatabaseUtils getInstance(Context context);
+    public native int getValueFromDB(String name, int fallback);
+}}
+""")
+    (stubs / "SettingConstant.java").write_text(f"""package {PACKAGE};
+public interface SettingConstant {{
+    int RECORD_SOUND_NONE = -1;
+    int RECORD_SOUND_MIC = 1;
+    int RECORD_SOUND_MEDIA = android.media.MediaRecorder.getAudioSourceMax() + 1;
+}}
+""")
+    sdk = Path("prebuilts/sdk/35/public/android.jar")
+    java = work / "classes"
+    dex = work / "dex"
+    java.mkdir()
+    dex.mkdir()
+    subprocess.run([JAVA.with_name("javac"), "--release", "8", "-proc:none", "-cp", sdk,
+                    "-d", java, *sorted(stubs.glob("*.java")),
+                    *sorted(HERE.glob("Darwin*.java")),
+                    FIRST_MATCHED / "r2-gallery/StockGalleryResources.java"], check=True)
+    subprocess.run(["out/host/linux-x86/bin/d8", "--min-api", "35", "--lib", sdk,
+                    "--classpath", java, "--output", dex,
+                    *sorted((java / BRIDGE).glob("*.class")),
+                    java / RESOURCE_LOADER.with_suffix(".class")], check=True)
+    imported = work / "imported"
+    disassemble(dex / "classes.dex", imported)
+    return imported
+
+
+def class_digests(tree):
+    return {p.relative_to(tree): canonical_smali_digest(p) for p in tree.rglob("*.smali")}
+
+
+def is_bridge(file):
+    return file == RESOURCE_LOADER or (
+        file.parent == BRIDGE and file.stem.split("$", 1)[0] in BRIDGE_NAMES)
+
+
+def replace_bridge(apk, work, destination):
+    imported = compile_bridge(work)
+    with ZipFile(apk) as source:
+        before = work / "classes.dex"
+        before.write_bytes(source.read("classes.dex"))
+        tree = work / "stock"
+        disassemble(before, tree)
+        original = class_digests(tree)
+        existing_bridge = {p for p in original if is_bridge(p)}
+        replacements = class_digests(imported)
+        assert all(is_bridge(p) for p in replacements)
+        assert {p.stem for p in replacements if "$" not in p.stem} == (
+            BRIDGE_NAMES | {RESOURCE_LOADER.stem})
+        for member in existing_bridge - replacements.keys():
+            (tree / member).unlink()
+        for member in replacements:
+            (tree / member).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(imported / member, tree / member)
+        adapt_settings(tree)
+        assembled = work / "output.dex"
+        subprocess.run([JAVA, "-jar", SMALI / "smali.jar", "a", "-a", "35", "-j", "3",
+                        tree, "-o", assembled], check=True)
+        readback = work / "readback"
+        disassemble(assembled, readback)
+        actual = class_digests(readback)
+        assert actual.keys() == (original.keys() - existing_bridge) | replacements.keys()
+        assert {p for p in original.keys() - existing_bridge
+                if original[p] != actual[p]} == {
+            Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
+            Path(SETTINGS + "$4.smali"),
+        } | STOCK_ACTIVITIES.keys()
+        assert all(actual[p] == value for p, value in replacements.items())
+        with ZipFile(destination, "x") as result:
+            for member in source.infolist():
+                assert not SIGNATURE.fullmatch(member.filename)
+                content = (assembled.read_bytes() if member.filename == "classes.dex"
+                           else source.read(member))
+                result.writestr(member, content)
+    print(destination, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("release", type=Path)
+    parser.add_argument("stock", type=Path)
+    args = parser.parse_args()
+    work = Path(os.environ["R1_BUILD_SCRATCH"]) / "r2-recorder-audio"
+    work.mkdir()
+    with args.stock.open("rb") as source:
+        assert file_digest(source, "sha256").hexdigest() == STOCK_DIGEST
+    stock_proto = work / "stock-proto.apk"
+    subprocess.run([AAPT, "convert", "--output-format", "proto", "-o", stock_proto, args.stock],
+                   check=True)
+    with ZipFile(stock_proto) as stock:
+        stock_manifest = stock.read(MANIFEST)
+    manifest_apk = work / args.release.name
+    prepare_manifest(args.release, RELEASE_DIGEST,
+                     lambda root: update_manifest(root, stock_manifest), manifest_apk)
+    destination = Path(os.environ["R1_BUILD_ARTIFACTS"]) / args.release.name
+    replace_bridge(manifest_apk, work, destination)
+
+
+if __name__ == "__main__":
+    main()

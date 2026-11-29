@@ -18,3 +18,9 @@ DEX 实现。APK 清单、原生库 ABI 选择及发行签名由现有发行输�
 生成，输入为固定的 `Recorder-before-saved-notification.apk`。
 发行 APK 声明 `POST_NOTIFICATIONS`。`sos_trident` 为预装录屏配置可撤销的
 默认通知权限，录屏授权仍走 Android 15 的 MediaProjection。
+
+录屏声音适配由同一构建入口运行 `recorder-darwin/compat/audio/port-r2-recorder-audio.py`。
+它读取固定的 `00778d3f…` APK 和上述原厂 APK，恢复原厂四个设置相关 Activity，
+沿用原存储和资源。A15 在原授权会话内采集麦克风或允许捕获的媒体声音，将 AAC
+音轨与原视频合并后再发布到 MediaStore。无声选项仍沿用已有 AVC 写入路径。
+新版 APK 在构建的 `artifacts/` 生成，由 SOS 产品构建签名。

@@ -48,7 +48,17 @@ mount -t overlay overlay -o "userxattr,lowerdir=$overlay/output-base,upperdir=$o
 cd "$tree"
 [[ $(stat -f -c %T .) == overlayfs && $(stat -f -c %T out) == overlayfs ]]
 
-cp -a "$inputs/device/smartisan/trident-foundation" device/smartisan/
+copy_changed() {
+    local source=$1 destination=$2
+    if ! cmp -s "$source" "$destination"; then
+        mkdir -p "${destination%/*}"
+        cp -a -- "$source" "$destination"
+    fi
+}
+product=device/smartisan/trident-foundation
+while IFS= read -r -d '' source; do
+    copy_changed "$source" "$product/${source#"$inputs/$product/"}"
+done < <(find "$inputs/$product" -type f -print0)
 apply_patch() {
     local repo=$1 patch=$2
     if ! git -C "$repo" apply --reverse --check "$patch" 2>/dev/null; then
@@ -59,7 +69,9 @@ apply_patch device/smartisan/trident "$inputs/trident-board-sos.patch"
 for patch in "$inputs/frameworks-base/"*.patch; do
     apply_patch frameworks/base "$patch"
 done
-cp "$inputs/frameworks-base/"*.txt frameworks/base/core/res/
+for ids in "$inputs/frameworks-base/"*.txt; do
+    copy_changed "$ids" "frameworks/base/core/res/${ids##*/}"
+done
 
 set +u
 source build/envsetup.sh

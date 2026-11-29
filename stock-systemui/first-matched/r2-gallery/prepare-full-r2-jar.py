@@ -354,6 +354,36 @@ if args.resolver_dialog_resources:
         raise ValueError(f"Unexpected R2 resource package {stock_apk}")
     shared = apk_resource_ids(stock_apk)
     android = apk_resource_ids(android_apk)
+    editor_api = work / "editor-stock-api"
+    editor_methods = {
+        "VibratorSmt": "public static vibrateEffect(Landroid/os/Vibrator;I)V",
+        "ViewSmt": "public static isInPinnedZoom(Landroid/view/View;)Z",
+    }
+    disassemble(framework_dex, editor_api,
+                [f"Lsmartisanos/api/{name};" for name in editor_methods])
+    for name, method in editor_methods.items():
+        relative = Path(f"smartisanos/api/{name}.smali")
+        assert relative not in original
+        code = select_methods((editor_api / relative).read_text(), (method,))
+        if name == "VibratorSmt":
+            code = replace_once(code, "Landroid/os/VibrationEffect;->get(I)",
+                                "Landroid/os/VibrationEffect;->createPredefined(I)")
+        else:
+            # R2's type-3 window magnification has no producer on the R1 handset
+            # product. Native picture-in-picture is a separate window state.
+            assert "ViewRootImplSmtEx;->isInPinnedZoom()Z" in code
+            declaration = code.index(".method ")
+            code = code[:declaration] + f""".method {method}
+    .registers 2
+
+    const/4 v0, 0x0
+
+    return v0
+.end method
+"""
+        target = tree / relative
+        target.write_text(code)
+        added[relative] = canonical_smali_digest(target)
     shared_names = {
         "0x1020225": "id/border",
         "0x102026f": "id/confirmCancel",
