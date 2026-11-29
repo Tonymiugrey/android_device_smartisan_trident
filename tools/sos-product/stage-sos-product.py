@@ -98,6 +98,7 @@ for source in (recipe / "tnt-platform-context.patch",
                gallery_patches / "gallery-resolver-badge.patch",
                gallery_patches / "gallery-resolver-keyguard-launch.patch",
                recipe / "recorder/recorder-overlay-appop.patch",
+               recipe / "recorder/recorder-show-touches.patch",
                recipe / "systemui/r1-framework-resource-id-flag.patch",
                base / "core/res/r1-74ea-power-stable-ids-f30398f9c695.txt"):
     copyfile(source, patches / source.name)

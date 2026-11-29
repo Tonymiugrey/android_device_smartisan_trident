@@ -1,0 +1,19 @@
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+--- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+@@ -2199,5 +2199,14 @@
+                 // The calling package is already verified.
+                 PackageInfo packageInfo = getCallingPackageInfoOrThrow(userId);
+-
++                final ApplicationInfo app = packageInfo.applicationInfo;
++                // The stock recorder uses the existing system setting for its touch indicator.
++                // Keep the permission and AppOps checks above this private-setting restriction.
++                if (Settings.System.SHOW_TOUCHES.equals(name)
++                        && "com.smartisanos.screenrecorder".equals(packageInfo.packageName)
++                        && app != null && app.uid == callingUid
++                        && app.isSystemApp() && app.isSystemExt()) {
++                    return;
++                }
++
+                 // Privileged apps can do whatever they want.
+                 if ((packageInfo.applicationInfo.privateFlags
