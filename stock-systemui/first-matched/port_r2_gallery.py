@@ -22,6 +22,7 @@ SHARE_URI_BASE_SHA256 = "c1f2ce992c0729a74d0bd36b6c4b7201538dec4f102cfe6247f4710
 STOCK_SHA256 = "cd03d21585bc3f5bf7a72709c4826f5b59988036669ff82327d9e3826710ced8"
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))", re.I)
 FOLDER_LIBRARY = "smartisanos.folder"
+R2_PLATFORM_RESOURCES_SHA256 = "9dd895fdcba12cf1983a014bab794a93200e7846c1bf6c9233c0c6d6830d0c31"
 
 
 def attribute(element, name):
@@ -119,7 +120,7 @@ def declare_share_targets(root):
 
 
 def prepare_manifest(source, expected=STOCK_SHA256, transform=edit_manifest,
-                     filename="R2Gallery-manifest-base.apk"):
+                     filename="R2Gallery-manifest-base.apk", add_resources=None):
     with source.open("rb") as stream:
         assert file_digest(stream, "sha256").hexdigest() == expected, source
     output = Path(os.environ["R1_BUILD_OUTPUT"])
@@ -139,24 +140,84 @@ def prepare_manifest(source, expected=STOCK_SHA256, transform=edit_manifest,
     with ZipFile(proto_apk) as stock, ZipFile(edited_apk, "x") as edited:
         manifest = XmlNode.FromString(stock.read(MANIFEST))
         transform(manifest.element)
+        resources = add_resources(stock) if add_resources is not None else {}
         for member in stock.infolist():
             if not SIGNATURE.fullmatch(member.filename):
                 data = (manifest.SerializeToString() if member.filename == MANIFEST
-                        else stock.read(member))
+                        else resources.get(member.filename) or stock.read(member))
                 edited.writestr(member, data)
+        for name in resources.keys() - set(stock.namelist()):
+            edited.writestr(name, resources[name])
     subprocess.run([AAPT, "convert", "--output-format", "binary", "-o", binary_apk,
                     edited_apk], check=True)
     candidate = output / filename
     with ZipFile(source) as stock, ZipFile(binary_apk) as edits, ZipFile(candidate, "x") as apk:
-        manifest = edits.read(MANIFEST)
+        changed = {MANIFEST}
+        if resources:
+            changed |= {"resources.arsc"} | (resources.keys() - {"resources.pb"})
         members = [m for m in stock.infolist() if not SIGNATURE.fullmatch(m.filename)]
         for member in members:
-            apk.writestr(member, manifest if member.filename == MANIFEST else stock.read(member))
+            owner = edits if member.filename in changed else stock
+            apk.writestr(member, owner.read(member.filename))
+        added = changed - set(stock.namelist())
+        for name in sorted(added):
+            apk.writestr(name, edits.read(name))
     with ZipFile(source) as stock, ZipFile(candidate) as apk:
-        assert set(apk.namelist()) == {m.filename for m in members}
+        assert set(apk.namelist()) == {m.filename for m in members} | added
         assert all(apk.read(m.filename) == stock.read(m.filename)
-                   for m in members if m.filename != MANIFEST)
+                   for m in members if m.filename not in changed)
     print(candidate)
+
+
+def stock_location_toast_resources(gallery, framework, work):
+    from frameworks.base.tools.aapt2.Resources_pb2 import Reference, ResourceTable, XmlNode
+
+    with framework.open("rb") as stream:
+        assert file_digest(stream, "sha256").hexdigest() == R2_PLATFORM_RESOURCES_SHA256, framework
+    proto = work / "stock-toast-resources.apk"
+    subprocess.run([AAPT, "convert", "--output-format", "proto", "-o", proto, framework],
+                   check=True)
+    app_table = ResourceTable.FromString(gallery.read("resources.pb"))
+    app, = [pkg for pkg in app_table.package if pkg.package_id.id == 0x7f]
+    files = {}
+    ids = {}
+    with ZipFile(proto) as stock:
+        table = ResourceTable.FromString(stock.read("resources.pb"))
+        platform, = [pkg for pkg in table.package if pkg.package_id.id == 1]
+        for kind, name in (("dimen", "toast_text_size"), ("dimen", "toast_y_offset"),
+                           ("drawable", "toast_frame_smartisanos"),
+                           ("layout", "smartisan_transient_notification")):
+            original_type, = [t for t in platform.type if t.name == kind]
+            original, = [entry for entry in original_type.entry if entry.name == name]
+            target_type, = [t for t in app.type if t.name == kind]
+            assert all(entry.name != name for entry in target_type.entry)
+            entry_id = max(entry.entry_id.id for entry in target_type.entry) + 1
+            added = target_type.entry.add(name=name)
+            added.entry_id.id = entry_id
+            added.config_value.extend(original.config_value)
+            ids[name] = (0x7f << 24) | (target_type.type_id.id << 16) | entry_id
+            for config in added.config_value:
+                config.value.ClearField("source")
+                item = config.value.item
+                if item.HasField("file"):
+                    path = item.file.path
+                    assert path not in gallery.namelist()
+                    files[path] = stock.read(path)
+                    if kind == "layout":
+                        layout_path = path
+
+    layout = XmlNode.FromString(files[layout_path])
+    text, = [node.element for node in layout.element.child if node.HasField("element")]
+    for element, name, old, resource in (
+            (layout.element, "background", 0x0112011a, "toast_frame_smartisanos"),
+            (text, "textSize", 0x0105033f, "toast_text_size")):
+        attr = attribute(element, name)
+        assert attr.compiled_item.ref.id == old
+        attr.compiled_item.ref.CopyFrom(Reference(id=ids[resource]))
+        attr.ClearField("value")
+    files[layout_path] = layout.SerializeToString()
+    files["resources.pb"] = app_table.SerializeToString()
+    return ids, files
 
 
 def canonical_smali_digest(path):
@@ -326,6 +387,7 @@ def prepare_share_uri(source, settings_framework):
     from port_shortcuts_location import JAVA, SMALI, disassemble, edit, prepare, replace_once
 
     owner = "com/android/gallery3d/photoeditor/PhotoEditor2.smali"
+    location_component = "com/android/gallery3d/ui/EditorLocationComponent.smali"
     helper = Path("com/android/gallery3d/photoeditor/StockPhotoEditorShare")
     volume_helper = Path("com/smartisan/gallery/util/StockGalleryStorage")
     output = Path(os.environ["R1_BUILD_OUTPUT"])
@@ -334,7 +396,16 @@ def prepare_share_uri(source, settings_framework):
     work = Path(os.environ["R1_BUILD_SCRATCH"]) / "gallery-share-uri"
     work.mkdir()
     manifest_base = work / source.name
-    prepare_manifest(source, SHARE_URI_BASE_SHA256, declare_share_targets, manifest_base)
+    toast_ids = {}
+
+    def import_toast(gallery):
+        ids, resources = stock_location_toast_resources(
+            gallery, settings_framework.with_name("framework-res.apk"), work)
+        toast_ids.update(ids)
+        return resources
+
+    prepare_manifest(source, SHARE_URI_BASE_SHA256, declare_share_targets, manifest_base,
+                     add_resources=import_toast)
     with manifest_base.open("rb") as stream:
         manifest_digest = file_digest(stream, "sha256").hexdigest()
     sdk = Path("prebuilts/sdk/35/public/android.jar")
@@ -507,10 +578,57 @@ public class FileProvider {
     :share_uri_ready"""
         edit(tree / owner, "c(Landroid/net/Uri;)V", lambda body: replace_once(body, old, new))
 
+        def omit_unconsumed_animation_flag(body):
+            # R2 only copies/parcels drawDuringAnimation. Neither its window
+            # service nor its view drawing code consults this extension flag.
+            assert "->set_drawDuringAnimation(Landroid/view/WindowManager$LayoutParams;Z)V" in body
+            return """.method public setDrawDuringAnimation()V
+    .registers 1
+    return-void
+.end method"""
+
+        edit(tree / location_component, "setDrawDuringAnimation()V", omit_unconsumed_animation_flag)
+
+        def use_stock_toast_view(body):
+            start = body.index("    invoke-static {}, Lsmartisanos/api/ToastSmt;->getInstance()")
+            end = body.index("    iput-object v0, p0,", start)
+            assert "->makeText(Landroid/content/Context;Ljava/lang/CharSequence;II)" in body[start:end]
+            return body[:start] + f"""    invoke-virtual {{p0}}, Landroid/widget/LinearLayout;->getContext()Landroid/content/Context;
+    move-result-object v2
+
+    invoke-static {{v2}}, Landroid/view/LayoutInflater;->from(Landroid/content/Context;)Landroid/view/LayoutInflater;
+    move-result-object v1
+    const v3, {toast_ids["smartisan_transient_notification"]:#x}
+    const/4 v4, 0x0
+    invoke-virtual {{v1, v3, v4}}, Landroid/view/LayoutInflater;->inflate(ILandroid/view/ViewGroup;)Landroid/view/View;
+    move-result-object v1
+    const v3, 0x102000b
+    invoke-virtual {{v1, v3}}, Landroid/view/View;->findViewById(I)Landroid/view/View;
+    move-result-object v3
+    check-cast v3, Landroid/widget/TextView;
+    invoke-virtual {{v3, v0}}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V
+
+    new-instance v3, Landroid/widget/Toast;
+    invoke-direct {{v3, v2}}, Landroid/widget/Toast;-><init>(Landroid/content/Context;)V
+    invoke-virtual {{v3, v1}}, Landroid/widget/Toast;->setView(Landroid/view/View;)V
+    invoke-virtual {{v3, v4}}, Landroid/widget/Toast;->setDuration(I)V
+    invoke-virtual {{v2}}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+    move-result-object v0
+    const v1, {toast_ids["toast_y_offset"]:#x}
+    invoke-virtual {{v0, v1}}, Landroid/content/res/Resources;->getDimensionPixelSize(I)I
+    move-result v1
+    const/16 v0, 0x51
+    invoke-virtual {{v3, v0, v4, v1}}, Landroid/widget/Toast;->setGravity(III)V
+    move-object v0, v3
+
+""" + body[end:]
+
+        edit(tree / location_component, "initData()V", use_stock_toast_view)
+
     editor = work / "editor"
     editor.mkdir()
     changed = {owner, "c/c/b/e/a.smali", "b/a/a/a/k.smali", "com/android/gallery3d/app/GalleryAppImpl.smali",
-               video_preview, storage_paths}
+               video_preview, storage_paths, location_component}
     prepare(manifest_base, manifest_digest, patch, changed, editor, output,
             smali_digest=canonical_smali_digest)
     editor_apk = editor / source.name
