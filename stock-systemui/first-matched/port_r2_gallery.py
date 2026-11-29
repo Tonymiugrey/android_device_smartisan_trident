@@ -22,6 +22,7 @@ SHARE_URI_BASE_SHA256 = "c1f2ce992c0729a74d0bd36b6c4b7201538dec4f102cfe6247f4710
 STOCK_SHA256 = "cd03d21585bc3f5bf7a72709c4826f5b59988036669ff82327d9e3826710ced8"
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))", re.I)
 FOLDER_LIBRARY = "smartisanos.folder"
+SMARTISAN_UI_LIBRARY = "org.opensmartisanos.ui"
 R2_PLATFORM_RESOURCES_SHA256 = "9dd895fdcba12cf1983a014bab794a93200e7846c1bf6c9233c0c6d6830d0c31"
 
 
@@ -105,6 +106,18 @@ def declare_share_targets(root):
     assert not any(n.element.name == "queries" for n in root.child)
     queries = root.child.add().element
     queries.name = "queries"
+    package = queries.child.add().element
+    package.name = "package"
+    package.attribute.add(namespace_uri=ANDROID, name="name", resource_id=0x01010003,
+                          value=SMARTISAN_UI_LIBRARY)
+    app, = [n.element for n in root.child if n.element.name == "application"]
+    assert not any(n.element.name == "uses-library" and name_of(n.element) == SMARTISAN_UI_LIBRARY
+                   for n in app.child)
+    library = app.child.add().element
+    library.name = "uses-library"
+    library.attribute.add(namespace_uri=ANDROID, name="name", resource_id=0x01010003,
+                          value=SMARTISAN_UI_LIBRARY)
+    set_boolean(library, "required", 0x0101028e, True)
     for action in ("android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"):
         for mime in ("image/*", "video/*"):
             intent = queries.child.add().element
@@ -227,6 +240,55 @@ def canonical_smali_digest(path):
     code = re.sub(r"(?m)^(\.field .*:I) = 0x0$", r"\1", code)
     code = re.sub(r"(?m)^(\.field .*:(?:L[^\n]+;|\[[^\s]+)) = null$", r"\1", code)
     return sha256(code.encode()).hexdigest()
+
+
+def use_shared_album_dialog(tree, replace_once):
+    dialog = "Lorg/opensmartisanos/ui/app/SmartisanAlertDialog"
+    owner = "Lcom/smartisan/gallery/app/InputBucketDialog;"
+    includes = set()
+    for member in (tree / "com/smartisan/gallery/app").glob("InputBucketDialog*.smali"):
+        stock = member.read_text()
+        if "Landroid/app/AlertDialog" not in stock:
+            continue
+        code = stock.replace("Landroid/app/AlertDialog", dialog)
+        if member.stem == "InputBucketDialog":
+            wrap = ("Lorg/opensmartisanos/ui/runtime/SmartisanUiRuntime;->"
+                    "wrapContext(Landroid/content/Context;)Landroid/content/Context;")
+            ctor = f"{dialog}$Builder;-><init>(Landroid/content/Context;)V"
+            for builder, wrapped in (("v2", "v3"), ("v0", "v1")):
+                code = replace_once(code, f"    invoke-direct {{{builder}, v1}}, {ctor}", f"""    invoke-static {{v1}}, {wrap}
+    move-result-object {wrapped}
+    invoke-direct {{{builder}, {wrapped}}}, {ctor}""")
+            # The shared wrapper resolves 0x7f IDs in its own resource APK.
+            # Keep Gallery's titles and buttons on the original app context.
+            labels = re.compile(rf"(?m)^    invoke-virtual \{{(v[02]), (p2|v1)([^}}]*)\}}, "
+                                rf"({re.escape(dialog)}\$Builder;->"
+                                r"set(?:Title|PositiveButton|NegativeButton)\()I")
+
+            def use_gallery_text(match):
+                builder, text, remaining, method = match.groups()
+                return f"""    invoke-direct {{p0, {text}}}, {owner}->galleryDialogText(I)Ljava/lang/CharSequence;
+    move-result-object {text}
+    invoke-virtual {{{builder}, {text}{remaining}}}, {method}Ljava/lang/CharSequence;"""
+
+            code, count = labels.subn(use_gallery_text, code)
+            assert count == 12, count
+            code += f"""
+.method private galleryDialogText(I)Ljava/lang/CharSequence;
+    .registers 3
+
+    iget-object v0, p0, {owner}->mActivity:Lcom/smartisan/gallery/app/GalleryActivity;
+    invoke-interface {{v0}}, Lcom/smartisan/gallery/app/GalleryContext;->getAndroidContext()Landroid/content/Context;
+    move-result-object v0
+    invoke-virtual {{v0, p1}}, Landroid/content/Context;->getText(I)Ljava/lang/CharSequence;
+    move-result-object v0
+    return-object v0
+.end method
+"""
+        member.write_text(code)
+        includes.add(member.stem)
+    assert includes == {"InputBucketDialog", "InputBucketDialog$1", "InputBucketDialog$2",
+                        "InputBucketDialog$8"}
 
 
 def prepare_navigation(source):
@@ -891,10 +953,13 @@ public class FileProvider {
         edit(path, "moveFile(ILjava/io/File;Ljava/io/File;)Z", retain_media_store_rename)
         edit(path, "moveInNewThread(Ljava/util/ArrayList;Ljava/lang/String;)V", reconcile_moved_files)
         edit(path, "addData(Ljava/util/ArrayList;)V", scan_moved_paths)
+        use_shared_album_dialog(tree, replace_once)
 
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
                        media_receiver, video_player, status_bar_receiver, media_sync, gallery_view,
                        storage_utils, album_move_task}
+    runtime_changes.update(f"com/smartisan/gallery/app/InputBucketDialog{suffix}.smali"
+                           for suffix in ("", "$1", "$2", "$8"))
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
             work, dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
     # The first stock DEX already uses every field index. Load the additions in
