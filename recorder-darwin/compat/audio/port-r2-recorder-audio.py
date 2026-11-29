@@ -25,6 +25,7 @@ STOCK_DIGEST = "84db15083e322f265867de2137d6cfe380b7ddb4cf15d8c84e0fbc49cc5ab71c
 RELEASE_DIGEST = "00778d3f74493b9f2a6b7e33837d1ee9e53b68a2a3683fb94c0ce834fe45e837"
 PACKAGE = "com.smartisanos.screenrecorder"
 SETTINGS = PACKAGE.replace(".", "/") + "/phone/ui/ScreenRecorderSettings"
+SETTINGS_ENTRY = Path(PACKAGE.replace(".", "/") + "/extscreen/ExtFloatingViewManager.smali")
 BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
 BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
                 "DarwinAudioRecording", "DarwinRecorderResources"}
@@ -121,6 +122,16 @@ def adapt_settings(tree):
     edit(settings, "updateSettingsState()V", settings_state)
     edit(settings.with_name(settings.stem + "$2.smali"),
          "onReceive(Landroid/content/Context;Landroid/content/Intent;)V", dock_receiver)
+    # The settings launch runs in the original hideFloatingView completion.
+    # The optional shade collapse requires STATUS_BAR on Android 15 and would
+    # throw before the completion is scheduled.
+    collapse = """    iget-object v0, p0, Lcom/smartisanos/screenrecorder/extscreen/ExtFloatingViewManager;->mStatusBarManager:Landroid/app/StatusBarManager;
+
+    invoke-virtual {v0}, Landroid/app/StatusBarManager;->collapsePanels()V
+
+"""
+    edit(tree / SETTINGS_ENTRY, "settingButtonClick(Z)V",
+         lambda code: replace_once(code, collapse, ""))
     stock_log = "Lsmartisanos/util/LogTag;->d(Ljava/lang/String;Ljava/lang/String;)V"
     android_log = "Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I"
     for path, calls in ((settings, 2), (settings.with_name(settings.stem + "$4.smali"), 1)):
@@ -220,7 +231,7 @@ def replace_bridge(apk, work, destination):
         assert {p for p in original.keys() - existing_bridge
                 if original[p] != actual[p]} == {
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
-            Path(SETTINGS + "$4.smali"),
+            Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY,
         } | STOCK_ACTIVITIES.keys()
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:
