@@ -1821,7 +1821,8 @@ if __name__ == "__main__":
                        help="measure the OEM shortcut editor against the current status bar")
     scope.add_argument("--keyguard-toast-window", action="store_true",
                        help="attach OEM Toast windows to their current Android 15 owner")
-    scope.add_argument("--recorder-consent-identity", action="store_true",
+    scope.add_argument("--recorder-consent-identity", type=Path, nargs="?", metavar="BASE_APK",
+                       const=DEVICE / "recorder-darwin/R1DarwinScreenRecorder.apk",
                        help="explicitly share caller identity with the system capture consent activity")
     scope.add_argument("--keyguard-emergency-resources", action="store_true",
                        help="use current framework emergency-call and SIM configuration symbols")
@@ -1978,7 +1979,7 @@ if __name__ == "__main__":
                 added={KEYGUARD_TOAST_WINDOW[1:-1] + ".smali",
                        KEYGUARD_TOAST_WINDOW[1:-1] + "$$ExternalSyntheticLambda0.smali"})
     elif args.recorder_consent_identity:
-        prepare(DEVICE / "recorder-darwin/R1DarwinScreenRecorder.apk",
+        prepare(args.recorder_consent_identity,
                 "fad37bb998c5ff22d010dbba15ec8ac8817e674e7ad66ba4336298ee6e43b760",
                 recorder_consent_identity, {f"{RECORDER_CONSENT}.smali"}, artifacts, output)
     elif args.keyguard_status_bar_mode:
