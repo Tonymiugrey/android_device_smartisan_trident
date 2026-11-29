@@ -103,7 +103,7 @@ env_file = out / "soong/soong.environment.available"
 env_file.write_text(json.dumps([{"Key": key, "Value": value} for key, value in soong_env.items()]))
 binary = checkout / "out/host/linux-x86/bin/soong_build"
 graph = out / "soong/build.sos_trident.ninja"
-go_environment = {"GOMAXPROCS": "8", "GOMEMLIMIT": "16GiB", "TMPDIR": os.environ["TMPDIR"]}
+go_environment = {"GOMAXPROCS": "8", "TMPDIR": os.environ["TMPDIR"]}
 subprocess.run([binary, "--top", work, "--soong_out", "out/soong", "--out", "out",
                 "--soong_variables", "out/soong/soong.sos_trident.variables",
                 "-o", "out/soong/build.sos_trident.ninja", "-l", "out/.module_paths/Android.bp.list",
