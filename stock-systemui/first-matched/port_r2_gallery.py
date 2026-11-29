@@ -708,8 +708,48 @@ public class FileProvider {
     fixed_navigation = "com/smartisan/gallery/util/FixedNavigationBarUtils.smali"
     nfc_wrapper = "com/smartisan/gallery/app/NfcWrapper.smali"
     photo_sharing = "com/smartisan/gallery/util/ShareUtil.smali"
+    album_fragment = "com/smartisan/gallery/app/AlbumFragment.smali"
 
     def adapt_gallery_runtime(tree):
+        fragment = tree / album_fragment
+        owner = "Lcom/smartisan/gallery/app/AlbumFragment;"
+        sidebar_available = f"""    invoke-static {{}}, {owner}->hasSidebarDrag()Z
+    move-result v0
+"""
+        # Only the stock Sidebar entry consumes pressure or zoom long presses.
+        # On products without that framework class, continue the stock gesture.
+        edit(fragment, "onForceTouch(Lcom/smartisan/gallery/ui/SlotView$SlotEvent;Landroid/view/MotionEvent;)Z",
+             lambda body: replace_once(body, "    :cond_9\n", """    :cond_9
+""" + sidebar_available + "    if-eqz v0, :cond_16\n\n"))
+        edit(fragment, "onLongPress(Lcom/smartisan/gallery/ui/SlotView$SlotEvent;FF)V",
+             lambda body: replace_once(body, "    if-eqz v1, :cond_4c\n",
+                                      "    if-eqz v1, :cond_4c\n\n"
+                                      + sidebar_available.replace("v0", "v1")
+                                      + "    if-eqz v1, :cond_4c\n"))
+        fragment.write_text(fragment.read_text() + """
+.method private static hasSidebarDrag()Z
+    .registers 2
+
+    :try_start
+    const-class v0, Lcom/smartisan/gallery/app/AlbumFragment;
+    invoke-virtual {v0}, Ljava/lang/Class;->getClassLoader()Ljava/lang/ClassLoader;
+    move-result-object v0
+    const-string v1, "smartisanos.util.SidebarUtils"
+    invoke-virtual {v0, v1}, Ljava/lang/ClassLoader;->loadClass(Ljava/lang/String;)Ljava/lang/Class;
+    :try_end
+    .catch Ljava/lang/ClassNotFoundException; {:try_start .. :try_end} :unavailable
+    .catch Ljava/lang/LinkageError; {:try_start .. :try_end} :unavailable
+
+    const/4 v0, 0x1
+    return v0
+
+    :unavailable
+    move-exception v0
+    const/4 v0, 0x0
+    return v0
+.end method
+""")
+
         old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
         new = """    invoke-static {p0}, Lc/j/b/f/b/b;->a(Landroid/content/Context;)Landroid/view/Display;
 
@@ -1066,7 +1106,7 @@ public class FileProvider {
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
                        media_receiver, video_player, status_bar_receiver, media_sync, gallery_view,
                        storage_utils, album_move_task, navigation_insets, bucket_cache,
-                       fixed_navigation, nfc_wrapper, photo_sharing}
+                       fixed_navigation, nfc_wrapper, photo_sharing, album_fragment}
     runtime_changes.update(f"com/smartisan/gallery/app/InputBucketDialog{suffix}.smali"
                            for suffix in ("", "$1", "$2", "$8"))
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,

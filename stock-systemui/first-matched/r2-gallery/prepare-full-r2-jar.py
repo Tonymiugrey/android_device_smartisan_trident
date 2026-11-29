@@ -357,31 +357,37 @@ if args.resolver_dialog_resources:
     android = apk_resource_ids(android_apk)
     editor_api = work / "editor-stock-api"
     editor_methods = {
-        "VibratorSmt": "public static vibrateEffect(Landroid/os/Vibrator;I)V",
-        "ViewSmt": "public static isInPinnedZoom(Landroid/view/View;)Z",
+        "VibratorSmt": ("public static vibrateEffect(Landroid/os/Vibrator;I)V",),
+        "ViewSmt": (
+            "public static isInPinnedZoom(Landroid/view/View;)Z",
+            "public static isInSidebarZoom(Landroid/view/View;)Z",
+        ),
     }
     disassemble(framework_dex, editor_api,
                 [f"Lsmartisanos/api/{name};" for name in editor_methods])
-    for name, method in editor_methods.items():
+    for name, methods in editor_methods.items():
         relative = Path(f"smartisanos/api/{name}.smali")
         assert relative not in original
-        code = select_methods((editor_api / relative).read_text(), (method,))
+        code = select_methods((editor_api / relative).read_text(), methods)
         if name == "VibratorSmt":
             code = replace_once(code, "Landroid/os/VibrationEffect;->get(I)",
                                 "Landroid/os/VibrationEffect;->createPredefined(I)")
         else:
-            # R2's type-3 window magnification has no producer on the R1 handset
-            # product. Native picture-in-picture is a separate window state.
-            assert "ViewRootImplSmtEx;->isInPinnedZoom()Z" in code
-            declaration = code.index(".method ")
-            code = code[:declaration] + f""".method {method}
+            # The handset has neither Smartisan zoom window state. Android
+            # picture-in-picture does not represent either stock zoom mode.
+            for method in methods:
+                predicate = method.split()[2].split("(")[0]
+                assert f"ViewRootImplSmtEx;->{predicate}()Z" in code
+                start = code.index(f".method {method}\n")
+                end = code.index(".end method\n", start) + len(".end method\n")
+                code = code[:start] + f""".method {method}
     .registers 2
 
     const/4 v0, 0x0
 
     return v0
 .end method
-"""
+""" + code[end:]
         target = tree / relative
         target.write_text(code)
         added[relative] = canonical_smali_digest(target)
