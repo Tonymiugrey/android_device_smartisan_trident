@@ -929,6 +929,57 @@ if args.menu_display_mode:
          lambda method: replace_once(method, stock_desktop_popup, "    const/4 v4, 0x1"))
     expected_changes[popup] = canonical_smali_digest(tree / popup)
 
+switch = Path("smartisanos/widget/SwitchEx.smali")
+switch_callback = switch.with_name("SwitchEx$ResourceCallback.smali")
+remote_callback = """    invoke-static {}, Lsmartisanos/api/ResourcesSmt;->getInstance()Lsmartisanos/api/ResourcesSmt;
+
+    move-result-object v0
+
+    invoke-static {}, Landroid/content/res/Resources;->getSystem()Landroid/content/res/Resources;
+
+    move-result-object v1
+
+    sget-object v2, Lsmartisanos/widget/SwitchEx;->sResourceCallback:Lsmartisanos/widget/SwitchEx$ResourceCallback;
+
+    invoke-virtual {v0, v1, v2}, Lsmartisanos/api/ResourcesSmt;->addResourceCallback(Landroid/content/res/Resources;Landroid/content/res/IResourcesCallbackSmto;)V
+
+"""
+edit(tree / switch, "<init>(Landroid/content/Context;Landroid/util/AttributeSet;I)V",
+     lambda method: replace_once(method, remote_callback, ""))
+edit(tree / switch, "checkVibratePermission()Z", lambda method: replace_once(method,
+     "Lsmartisanos/util/LogTag;->d(Ljava/lang/String;Ljava/lang/String;)V",
+     "Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I"))
+edit(tree / switch, "setChecked(ZZZ)V", lambda method: replace_once(method,
+     "Landroid/app/SmtPCUtils;->isValidExtDisplayId(Landroid/content/Context;)Z",
+     "Landroid/app/SmartisanDisplayMode;->isValidExtDisplayId(Landroid/content/Context;)Z"))
+callback = tree / switch_callback
+callback.write_text(replace_once(callback.read_text(),
+    "# interfaces\n.implements Landroid/content/res/IResourcesCallbackSmto;\n\n", ""))
+view = tree / switch
+code = view.read_text()
+assert " onConfigurationChanged(" not in code
+after_configuration = ".method protected onDetachedFromWindow()V"
+configuration = """.method protected onConfigurationChanged(Landroid/content/res/Configuration;)V
+    .registers 3
+
+    invoke-super {p0, p1}, Landroid/widget/CheckBox;->onConfigurationChanged(Landroid/content/res/Configuration;)V
+
+    sget-object v0, Lsmartisanos/widget/SwitchEx;->sResourceCallback:Lsmartisanos/widget/SwitchEx$ResourceCallback;
+
+    invoke-virtual {v0}, Lsmartisanos/widget/SwitchEx$ResourceCallback;->clearCaches()V
+
+    invoke-virtual {p0}, Landroid/view/View;->requestLayout()V
+
+    invoke-virtual {p0}, Landroid/view/View;->invalidate()V
+
+    return-void
+.end method
+
+"""
+view.write_text(replace_once(code, after_configuration, configuration + after_configuration))
+for path in (switch, switch_callback):
+    expected_changes[path] = canonical_smali_digest(tree / path)
+
 assembled = work / "classes.dex"
 subprocess.run([JAVA, "-jar", SMALI / "smali.jar", "a", "-a", "30",
                 "-j", "3", tree, "-o", assembled], check=True)
