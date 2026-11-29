@@ -393,6 +393,7 @@ public class FileProvider {
     video_preview = "com/android/gallery3d/videoeditor/VideoTexturePlayer.smali"
     video_player = "com/smartisan/gallery/ui/MediaPlayerWrapper.smali"
     storage_paths = "b/a/l/r.smali"
+    media_sync = "com/smartisanos/gallery/data/DatabaseSyncService.smali"
 
     def list_removable_storage(body):
         start = body.index('    const-string v0, "android.os.storage.StorageVolume"')
@@ -634,8 +635,18 @@ public class FileProvider {
         edit(tree / status_bar_receiver, "resume()V",
              lambda body: register_protected_receiver(body, "android.permission.STATUS_BAR_SERVICE"))
 
+        # MediaProvider already restricts rows to the media the app can read.
+        # Use its public state columns before reconciling the OEM local index.
+        for method in ("getMediaIdAndPathMap()Ljava/util/HashMap;", "getMediaProvider()Ljava/util/HashSet;"):
+            edit(tree / media_sync, method,
+                 lambda body: replace_once(
+                     replace_once(body, '"isprivate"', '"media_type"'),
+                     '"%s is null and (%s = ? OR %s = ?)"',
+                     '"%1$s IN (?, ?) AND is_pending = 0 AND is_trashed = 0"',
+                 ))
+
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
-                       media_receiver, video_player, status_bar_receiver}
+                       media_receiver, video_player, status_bar_receiver, media_sync}
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
             work, dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
     # The first stock DEX already uses every field index. Load the additions in
