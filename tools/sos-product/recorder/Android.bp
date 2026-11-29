@@ -4,5 +4,14 @@ android_app_import {
     filename: "R1DarwinScreenRecorder.apk",
     default_dev_cert: true,
     system_ext_specific: true,
+    required: ["r2-foundation-recorder-default-permissions"],
     dex_preopt: { enabled: false },
+}
+
+prebuilt_etc {
+    name: "r2-foundation-recorder-default-permissions",
+    src: "r2-foundation-recorder-default-permissions.xml",
+    filename_from_src: true,
+    sub_dir: "default-permissions",
+    system_ext_specific: true,
 }

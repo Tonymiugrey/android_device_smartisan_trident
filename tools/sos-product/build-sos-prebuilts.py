@@ -45,6 +45,8 @@ inputs = {
     "r2-foundation-shared-library": "system_ext/etc/permissions/r2-foundation-smartisanos.folder.xml",
     "r1-foundation-keyguard-permissions": "system_ext/etc/permissions/r1-foundation-keyguard-permissions.xml",
     "r1-foundation-systemui-permissions": "system_ext/etc/permissions/r1-foundation-systemui-permissions.xml",
+    "r2-foundation-recorder-default-permissions":
+        "system_ext/etc/default-permissions/r2-foundation-recorder-default-permissions.xml",
     "SmartisanR2FoundationFramework": "system_ext/framework/SmartisanR2FoundationFramework.jar",
 }
 goals = [f"{name}-install" for name in (*apps, *inputs) if name != "R1SmartisanFrameworkResources"]
@@ -72,6 +74,8 @@ for module, (directory, filename, package) in apps.items():
         apk = source / gallery_signed
     badging = subprocess.check_output([host / "aapt2", "dump", "badging", apk], text=True)
     assert f"package: name='{package}'" in badging
+    if module == "R2FoundationScreenRecorder":
+        assert "uses-permission: name='android.permission.POST_NOTIFICATIONS'" in badging
     subprocess.run([host / "apksigner", "verify", "--min-sdk-version", "28", apk], check=True)
     with ZipFile(apk) as archive:
         assert archive.testzip() is None, apk
@@ -87,6 +91,12 @@ assert library.attrib == {"name": "smartisanos.folder",
                           "file": "/system_ext/framework/SmartisanR2FoundationFramework.jar"}
 legacy_library = system / "system_ext/etc/permissions/smartisanos.folder.xml"
 assert not legacy_library.exists()
+recorder_defaults = ElementTree.parse(
+    install_paths["r2-foundation-recorder-default-permissions"]
+).find("exception[@package='com.smartisanos.screenrecorder']/permission")
+assert recorder_defaults is not None and recorder_defaults.attrib == {
+    "name": "android.permission.POST_NOTIFICATIONS", "fixed": "false",
+}
 (output / "sos-prebuilt-install-paths.json").write_text(json.dumps({
     "boot_image_preopt_requested": not args.apks_only,
     "artifacts": install_paths,

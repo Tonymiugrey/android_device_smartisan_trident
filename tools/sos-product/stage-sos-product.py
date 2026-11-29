@@ -38,6 +38,7 @@ configs = (
     "keyguard/Android.bp", "keyguard/keyguard.mk", "keyguard/r1-foundation-keyguard-permissions.xml",
     "keyguard/overlay/frameworks/base/core/res/res/values/config.xml",
     "recorder/Android.bp", "recorder/recorder.mk",
+    "recorder/r2-foundation-recorder-default-permissions.xml",
     "systemui/Android.bp", "systemui/systemui.mk", "systemui/r1-foundation-systemui-permissions.xml",
     "systemui/overlay/frameworks/base/core/res/res/values/config.xml",
 )

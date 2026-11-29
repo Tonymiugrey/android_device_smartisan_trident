@@ -16,3 +16,5 @@ DEX 实现。APK 清单、原生库 ABI 选择及发行签名由现有发行输�
 点通知时使用不可变 `PendingIntent`，并向原厂图库授予该 URI 的读取权限。
 产物由统一构建入口运行 `port_shortcuts_location.py --recorder-saved-notification`
 生成，输入为固定的 `Recorder-before-saved-notification.apk`。
+发行 APK 声明 `POST_NOTIFICATIONS`。`sos_trident` 为预装录屏配置可撤销的
+默认通知权限，录屏授权仍走 Android 15 的 MediaProjection。

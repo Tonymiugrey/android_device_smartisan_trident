@@ -21,7 +21,7 @@ name = "R1DarwinScreenRecorder.apk"
 candidate = (state / "runs/20261128T220906207577Z-r1-recorder-consent-identity-signed"
              / "artifacts" / name)
 copyfile(candidate, modules / name)
-for filename in ("Android.bp", "recorder.mk"):
+for filename in ("Android.bp", "recorder.mk", "r2-foundation-recorder-default-permissions.xml"):
     copyfile(recipe / filename, modules / filename)
 
 base = checkout / "frameworks/base"

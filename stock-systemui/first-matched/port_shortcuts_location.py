@@ -881,7 +881,7 @@ def bluetooth_audio_start(tree):
     :devices_checked"""))
 
 
-def declare_systemui_permission(manifest, permission):
+def declare_systemui_permission(manifest, permission, anchor="android.permission.BLUETOOTH"):
     # This stock AXML uses an unsorted UTF-16 pool with no styles. Append the
     # literal so all existing string and resource map indices stay unchanged.
     xml_type, xml_header, xml_size = unpack_from("<HHI", manifest)
@@ -907,7 +907,7 @@ def declare_systemui_permission(manifest, permission):
     pack_into("<I", new_pool, 20, start + 4)
 
     nodes = manifest[xml_header + pool_size:]
-    legacy = strings["android.permission.BLUETOOTH"]
+    legacy = strings[anchor]
     inserts = []
     cursor = 0
     while cursor < len(nodes):
@@ -1998,7 +1998,10 @@ if __name__ == "__main__":
     elif args.recorder_saved_notification:
         prepare(args.recorder_saved_notification,
                 "8743754ee00489b05368a7455e2371aea5cfb52c19758052746d1387305fa7ba",
-                recorder_saved_notice, RECORDER_SAVED_NOTICE_FILES, artifacts, output)
+                recorder_saved_notice, RECORDER_SAVED_NOTICE_FILES, artifacts, output,
+                manifest_patch=lambda manifest: declare_systemui_permission(
+                    manifest, "android.permission.POST_NOTIFICATIONS",
+                    anchor="android.permission.SYSTEM_ALERT_WINDOW"))
     elif args.keyguard_status_bar_mode:
         prepare(DEVICE / "stock-systemui/first-matched/KeyguardSmartisan-Matched.apk",
                 "512563bc679d9613db79e203cf4debde8e14a5ba22b0746fa02b495b8ace59d8",
