@@ -1,0 +1,135 @@
+"""Assemble and import the independent R1 product using the existing Android build parser."""
+
+import argparse
+from difflib import unified_diff
+from hashlib import file_digest, sha256
+import json
+import os
+from pathlib import Path
+import re
+from shutil import copyfile
+import subprocess
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+
+recipe = Path(__file__).resolve().parent
+checkout = Path.cwd()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("release_inputs", type=Path, help="directory of pinned APK and JAR inputs")
+release_inputs = parser.parse_args().release_inputs
+artifacts = Path(os.environ["R1_BUILD_ARTIFACTS"])
+output = Path(os.environ["R1_BUILD_OUTPUT"])
+product = artifacts / "device/smartisan/trident-foundation"
+product.parent.mkdir(parents=True)
+
+prebuilts = json.loads((recipe / "release-inputs.json").read_text())
+for name, expected in prebuilts.items():
+    with (release_inputs / name).open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != expected:
+            raise ValueError(f"Release input differs from its reviewed digest: {name}")
+    destination = product / name
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    copyfile(release_inputs / name, destination)
+
+configs = (
+    "Android.bp", "AndroidProducts.mk", "sos_trident.mk", "r1-board-sos.mk",
+    "gallery.mk", "smartisanos.folder.xml",
+    "keyguard/Android.bp", "keyguard/keyguard.mk", "keyguard/r1-foundation-keyguard-permissions.xml",
+    "keyguard/overlay/frameworks/base/core/res/res/values/config.xml",
+    "recorder/Android.bp", "recorder/recorder.mk",
+    "systemui/Android.bp", "systemui/systemui.mk", "systemui/r1-foundation-systemui-permissions.xml",
+    "systemui/overlay/frameworks/base/core/res/res/values/config.xml",
+)
+for name in configs:
+    destination = product / name
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    copyfile(recipe / name, destination)
+
+reference = "device/smartisan/trident/device.mk"
+hardware = (checkout / reference).read_text()
+test_modules = ("SmartisanUiRuntimeProbe", "SmartisanUiComposeDemo", "SmartisanUiCatalog")
+assert all(hardware.count(name) == 1 for name in test_modules)
+hardware = re.sub(r"(?m)^    SmartisanUiRuntime \\\n    SmartisanUiRuntimeProbe \\\n"
+                  r"    SmartisanUiComposeDemo \\\n    SmartisanUiCatalog$",
+                  "    SmartisanUiRuntime", hardware, count=1)
+assert all(name not in hardware for name in test_modules)
+(product / "r1_hardware.mk").write_text("LOCAL_PATH := device/smartisan/trident\n" + hardware)
+
+board = "device/smartisan/trident/BoardConfig.mk"
+board_reference = (checkout / board).read_text()
+board_with_sos = board_reference + "\ninclude device/smartisan/trident-foundation/r1-board-sos.mk\n"
+(artifacts / "trident-board-sos.patch").write_text("".join(unified_diff(
+    board_reference.splitlines(keepends=True), board_with_sos.splitlines(keepends=True),
+    "a/BoardConfig.mk", "b/BoardConfig.mk")))
+
+patches = artifacts / "frameworks-base"
+patches.mkdir()
+base = checkout / "frameworks/base"
+for source in (recipe / "tnt-platform-context.patch",
+               recipe / "recorder/recorder-overlay-appop.patch",
+               recipe / "systemui/r1-framework-resource-id-flag.patch",
+               base / "core/res/r1-74ea-power-stable-ids-f30398f9c695.txt"):
+    copyfile(source, patches / source.name)
+
+baseline = Path(os.environ["R1_BUILD_SCRATCH"]) / "frameworks-base"
+baseline.mkdir()
+patch_series = sorted(patches.glob("*.patch"))
+for patch in patch_series:
+    for name in re.findall(r"^--- a/(.+)$", patch.read_text(), re.MULTILINE):
+        path = baseline / name
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(subprocess.check_output(["git", "-C", base, "show", f"HEAD:{name}"]))
+subprocess.run(["git", "apply", "--check", *patch_series], cwd=baseline, check=True)
+
+kati = checkout / "prebuilts/build-tools/linux-x86/bin/ckati"
+graph = subprocess.check_output([kati, "-f", recipe / "check-sos-product.mk",
+                                 f"CANDIDATE={product}", "check"], text=True)
+(output / "sos-product-graph.txt").write_text(graph)
+values = dict(line.split("=", 1) for line in graph.splitlines()
+              if line.startswith(("name=", "device=", "packages=", "overlays=",
+                                  "rro_excluded_overlays=", "pin_resource_ids=")))
+assert values["name"] == "sos_trident" and values["device"] == "trident"
+assert values["pin_resource_ids"] == "true"
+packages = set(values["packages"].split())
+selected = ("R1FoundationSystemUI", "R1FoundationKeyguard", "R2FoundationScreenRecorder",
+            "R2FoundationGallery", "GallerySmartisan", "SmartisanAmapLocation",
+            "SmartisanWeatherRevived", "SmartisanUiRuntime")
+assert set(selected) <= packages
+assert packages.isdisjoint((*test_modules, "R1FirstMatchedSmartisanSystemUI",
+                            "R1FirstMatchedKeyguardSmartisan", "R2SmartisanLocalGallery",
+                            "smartisanos.folder.xml", "SmartisanR2FolderFramework"))
+overlays = set(values["overlays"].split())
+assert {str(product / "systemui/overlay"), str(product / "keyguard/overlay")} <= overlays
+transition = Path("device/smartisan/trident/stock-systemui/first-matched/transition-overlay")
+assert str(transition) in overlays
+assert str(transition) in values["rro_excluded_overlays"].split()
+transition_config = (checkout / transition
+                     / "frameworks/base/core/res/res/values/r1_sos_task_animation_opt_in.xml")
+assert ElementTree.parse(transition_config).find(
+    "bool[@name='config_r1SosDefaultTaskAnimation']").text == "true"
+with ZipFile(product / "systemui/R1FirstMatchedSystemUI.apk") as apk:
+    transition_dex_sha256 = sha256(apk.read("classes8.dex")).hexdigest()
+assert transition_dex_sha256 == "5cbc07f197734a779f0e43b31bfb0cfead463ebba03df7f197095e0cfee2e75b"
+
+report = {
+    "product": values["name"],
+    "device": values["device"],
+    "selected_modules": list(selected),
+    "total_explicit_packages": len(packages),
+    "hardware_product_input": reference,
+    "board_config": board,
+    "board_integration_patch": "trident-board-sos.patch",
+    "product_install_path": "device/smartisan/trident-foundation",
+    "frameworks_base_inputs": sorted(path.name for path in patches.iterdir()),
+    "release_prebuilts_sha256": prebuilts,
+    "task_transition": {
+        "overlay": str(transition),
+        "config_r1SosDefaultTaskAnimation": True,
+        "systemui_classes8_sha256": transition_dex_sha256,
+    },
+}
+(output / "sos-product-inputs.json").write_text(json.dumps(report, indent=2) + "\n")
+print(f"PASS {values['name']} Android product inheritance, {len(packages)} packages,"
+      f" framework patch series checks ({len(patch_series)} patches)")

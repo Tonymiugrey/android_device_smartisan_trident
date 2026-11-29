@@ -1,0 +1,37 @@
+android_app_import {
+    name: "R2FoundationGallery",
+    apk: "R2GallerySmartisan.apk",
+    filename: "R2FoundationGallery.apk",
+    product_specific: true,
+    default_dev_cert: true,
+    overrides: ["Gallery2", "Glimpse"],
+    required: [
+        "SmartisanR2FoundationFramework",
+        "r2-foundation-resource-path",
+        "r2-foundation-shared-library",
+    ],
+    // PackageManager resolves the original APK's uses-library via the system_ext XML.
+    enforce_uses_libs: false,
+    dex_preopt: { enabled: false },
+}
+
+dex_import {
+    name: "SmartisanR2FoundationFramework",
+    jars: ["smartisanos.jar"],
+    system_ext_specific: true,
+}
+
+prebuilt_etc {
+    name: "r2-foundation-shared-library",
+    src: "smartisanos.folder.xml",
+    filename: "r2-foundation-smartisanos.folder.xml",
+    sub_dir: "permissions",
+    system_ext_specific: true,
+}
+
+prebuilt_etc {
+    name: "r2-foundation-resource-path",
+    src: "r2-framework-smartisanos-res.apk",
+    filename_from_src: true,
+    sub_dir: "smartisan-ui",
+}

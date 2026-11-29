@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only the explicit first matched R1 test profile can opt in. -->
+    <bool name="config_r1SosDefaultTaskAnimation">true</bool>
+</resources>

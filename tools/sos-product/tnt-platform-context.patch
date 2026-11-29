@@ -1,0 +1,524 @@
+--- a/core/java/android/app/WindowConfiguration.java
++++ b/core/java/android/app/WindowConfiguration.java
+@@ -17,6 +17,9 @@
+ package android.app;
+ 
+ import static android.app.ActivityThread.isSystem;
++import static android.app.ITntWindowConfiguration.WINDOW_CONFIG_DISPLAY_ID;
++import static android.app.ITntWindowConfiguration.WINDOW_CONFIG_SCREEN_MODE;
++import static android.app.ITntWindowConfiguration.WINDOW_CONFIG_TNT;
+ import static android.app.WindowConfigurationProto.ACTIVITY_TYPE;
+ import static android.app.WindowConfigurationProto.APP_BOUNDS;
+ import static android.app.WindowConfigurationProto.BOUNDS;
+@@ -58,6 +61,13 @@
+ @TestApi
+ @RavenwoodKeepWholeClass
+ public class WindowConfiguration implements Parcelable, Comparable<WindowConfiguration> {
++    private final ITntWindowConfiguration mTnt = new TntWindowConfigurationImpl(this);
++
++    /** @hide */
++    public ITntWindowConfiguration getTnt() {
++        return mTnt;
++    }
++
+     /**
+      * bounds that can differ from app bounds, which may include things such as insets.
+      *
+@@ -206,6 +216,9 @@
+             WINDOW_CONFIG_ALWAYS_ON_TOP,
+             WINDOW_CONFIG_ROTATION,
+             WINDOW_CONFIG_DISPLAY_ROTATION,
++            WINDOW_CONFIG_DISPLAY_ID,
++            WINDOW_CONFIG_SCREEN_MODE,
++            WINDOW_CONFIG_TNT,
+     })
+     public @interface WindowConfig {}
+ 
+@@ -233,6 +246,7 @@
+         dest.writeInt(mAlwaysOnTop);
+         dest.writeInt(mRotation);
+         dest.writeInt(mDisplayRotation);
++        mTnt.writeToParcel(dest, flags);
+     }
+ 
+     /** @hide */
+@@ -245,6 +259,7 @@
+         mAlwaysOnTop = source.readInt();
+         mRotation = source.readInt();
+         mDisplayRotation = source.readInt();
++        mTnt.readFromParcel(source);
+     }
+ 
+     @Override
+@@ -435,6 +450,7 @@
+         setActivityType(other.mActivityType);
+         setAlwaysOnTop(other.mAlwaysOnTop);
+         setRotation(other.mRotation);
++        mTnt.setTo(other);
+     }
+ 
+     /** Set this object to completely undefined.
+@@ -453,6 +469,7 @@
+         setActivityType(ACTIVITY_TYPE_UNDEFINED);
+         setAlwaysOnTop(ALWAYS_ON_TOP_UNDEFINED);
+         setRotation(ROTATION_UNDEFINED);
++        mTnt.setToDefaults();
+     }
+ 
+     /** @hide */
+@@ -528,7 +545,7 @@
+             changed |= WINDOW_CONFIG_DISPLAY_ROTATION;
+             setDisplayRotation(delta.mDisplayRotation);
+         }
+-        return changed;
++        return changed | mTnt.updateFrom(delta);
+     }
+ 
+     /**
+@@ -560,6 +577,17 @@
+         if ((mask & WINDOW_CONFIG_DISPLAY_ROTATION) != 0) {
+             setDisplayRotation(delta.mDisplayRotation);
+         }
++        ITntWindowConfiguration tnt = delta.getTnt();
++        if ((mask & WINDOW_CONFIG_SCREEN_MODE) != 0) {
++            mTnt.setScreenMode(tnt.getScreenMode());
++        }
++        if ((mask & WINDOW_CONFIG_DISPLAY_ID) != 0) {
++            mTnt.setDisplayId(tnt.getDisplayId());
++        }
++        if ((mask & WINDOW_CONFIG_TNT) != 0) {
++            mTnt.setTaskWindowState(tnt.getTaskWindowState());
++            mTnt.setStackMode(tnt.getStackMode());
++        }
+     }
+ 
+     /**
+@@ -616,7 +644,7 @@
+             changes |= WINDOW_CONFIG_DISPLAY_ROTATION;
+         }
+ 
+-        return changes;
++        return changes | mTnt.diff(other, compareUndefined);
+     }
+ 
+     @Override
+@@ -667,8 +695,7 @@
+         n = mDisplayRotation - that.mDisplayRotation;
+         if (n != 0) return n;
+ 
+-        // if (n != 0) return n;
+-        return n;
++        return mTnt.compareTo(that);
+     }
+ 
+     /** @hide */
+@@ -694,7 +721,7 @@
+         result = 31 * result + mAlwaysOnTop;
+         result = 31 * result + mRotation;
+         result = 31 * result + mDisplayRotation;
+-        return result;
++        return mTnt.hashCode(result);
+     }
+ 
+     /** @hide */
+@@ -710,7 +737,7 @@
+                 + " mAlwaysOnTop=" + alwaysOnTopToString(mAlwaysOnTop)
+                 + " mRotation=" + (mRotation == ROTATION_UNDEFINED
+                         ? "undefined" : rotationToString(mRotation))
+-                + "}";
++                + mTnt + "}";
+     }
+ 
+     /**
+@@ -835,6 +862,9 @@
+      * @hide
+      */
+     public boolean isAlwaysOnTop() {
++        if (mTnt.isAlwaysOnTop()) {
++            return true;
++        }
+         if (mWindowingMode == WINDOWING_MODE_PINNED) return true;
+         if (mActivityType == ACTIVITY_TYPE_DREAM) return true;
+         if (mAlwaysOnTop != ALWAYS_ON_TOP_ON) return false;
+--- /dev/null
++++ b/core/java/android/app/ITntWindowConfiguration.java
+@@ -0,0 +1,89 @@
++package android.app;
++
++import android.os.Parcel;
++
++/** Smartisan TNT extension to the platform window configuration. @hide */
++public interface ITntWindowConfiguration {
++    public static final int DISPLAY_ID_DEFAULT = 0;
++    public static final int DISPLAY_ID_UNDEFINED = -1;
++    public static final int SCREEN_MODE_DEFAULT = 1;
++    public static final int SCREEN_MODE_PC = 2;
++    public static final int SCREEN_MODE_UNDEFINED = 0;
++    public static final int STACK_MODE_DEFAULT = 1;
++    public static final int STACK_MODE_PIN = 2;
++    public static final int STACK_MODE_PIN_MASK = 3;
++    public static final int STACK_MODE_UNDEFINED = 0;
++    public static final int WINDOW_CONFIG_DISPLAY_ID = 256;
++    public static final int WINDOW_CONFIG_SCREEN_MODE = 1 << 9;
++    public static final int WINDOW_CONFIG_TNT = 16777216;
++
++    public @interface ScreenMode {
++    }
++
++    public @interface StackMode {
++    }
++
++    default int compareTo(WindowConfiguration that) {
++        return 0;
++    }
++
++    default void writeToParcel(Parcel dest, int flags) {
++    }
++
++    default void readFromParcel(Parcel source) {
++    }
++
++    default void setTo(WindowConfiguration other) {
++    }
++
++    default long diff(WindowConfiguration other, boolean compareUndefined) {
++        return 0L;
++    }
++
++    default void setToDefaults() {
++    }
++
++    default int updateFrom(WindowConfiguration delta) {
++        return 0;
++    }
++
++    default int hashCode(int result) {
++        return 0;
++    }
++
++    default int getScreenMode() {
++        return 0;
++    }
++
++    default void setScreenMode(int mScreenMode) {
++    }
++
++    default int getDisplayId() {
++        return -1;
++    }
++
++    default void setDisplayId(int mDisplayId) {
++    }
++
++    default int getTaskWindowState() {
++        return 0;
++    }
++
++    default void setTaskWindowState(int mTaskWindowState) {
++    }
++
++    default int getStackMode() {
++        return 0;
++    }
++
++    default void setStackMode(int stackMode) {
++    }
++
++    default boolean isInPinStack() {
++        return false;
++    }
++
++    default boolean isAlwaysOnTop() {
++        return false;
++    }
++}
+--- /dev/null
++++ b/core/java/android/app/TntWindowConfigurationImpl.java
+@@ -0,0 +1,162 @@
++package android.app;
++
++import android.os.Parcel;
++
++/** Configuration implementation from R2 SOS 8.5.3 smartisan-framework-tnt.jar. @hide */
++public class TntWindowConfigurationImpl implements ITntWindowConfiguration {
++    private WindowConfiguration mWindowConfiguration;
++    protected int mDisplayId = -1;
++    protected int mScreenMode = 0;
++    private int mTaskWindowState = -1;
++    private int mStackMode = 0;
++
++    public TntWindowConfigurationImpl(WindowConfiguration windowConfiguration) {
++        this.mWindowConfiguration = windowConfiguration;
++    }
++
++    public int compareTo(WindowConfiguration that) {
++        int n = this.mScreenMode - that.getTnt().getScreenMode();
++        if (n != 0) {
++            return n;
++        }
++        int n2 = this.mDisplayId - that.getTnt().getDisplayId();
++        if (n2 != 0) {
++            return n2;
++        }
++        int n3 = this.mTaskWindowState - that.getTnt().getTaskWindowState();
++        if (n3 != 0) {
++            return n3;
++        }
++        return this.mStackMode - that.getTnt().getStackMode();
++    }
++
++    public void writeToParcel(Parcel dest, int flags) {
++        dest.writeInt(this.mScreenMode);
++        dest.writeInt(this.mDisplayId);
++        dest.writeInt(this.mTaskWindowState);
++        dest.writeInt(this.mStackMode);
++    }
++
++    public void readFromParcel(Parcel source) {
++        this.mScreenMode = source.readInt();
++        this.mDisplayId = source.readInt();
++        this.mTaskWindowState = source.readInt();
++        this.mStackMode = source.readInt();
++    }
++
++    public void setTo(WindowConfiguration other) {
++        setScreenMode(other.getTnt().getScreenMode());
++        setDisplayId(other.getTnt().getDisplayId());
++        setTaskWindowState(other.getTnt().getTaskWindowState());
++        setStackMode(other.getTnt().getStackMode());
++    }
++
++    public long diff(WindowConfiguration delta, boolean compareUndefined) {
++        int changes = 0;
++        if ((compareUndefined || delta.getTnt().getScreenMode() != 0) && this.mScreenMode != delta.getTnt().getScreenMode()) {
++            changes |= WINDOW_CONFIG_SCREEN_MODE;
++        }
++        if ((compareUndefined || delta.getTnt().getDisplayId() != -1) && this.mDisplayId != delta.getTnt().getDisplayId()) {
++            changes |= WINDOW_CONFIG_DISPLAY_ID;
++        }
++        if ((compareUndefined || delta.getTnt().getTaskWindowState() != -1) && this.mTaskWindowState != delta.getTnt().getTaskWindowState()) {
++            changes |= WINDOW_CONFIG_TNT;
++        }
++        if ((compareUndefined || delta.getTnt().getStackMode() != 0) && this.mStackMode != delta.getTnt().getStackMode()) {
++            changes |= WINDOW_CONFIG_TNT;
++        }
++        return changes;
++    }
++
++    public void setToDefaults() {
++        setScreenMode(0);
++        setDisplayId(-1);
++        setStackMode(0);
++        setTaskWindowState(-1);
++    }
++
++    public int updateFrom(WindowConfiguration delta) {
++        int changed = 0;
++        if (delta.getTnt().getScreenMode() != 0 && delta.getTnt().getScreenMode() != this.mScreenMode) {
++            changed |= WINDOW_CONFIG_SCREEN_MODE;
++            setScreenMode(delta.getTnt().getScreenMode());
++        }
++        if (delta.getTnt().getDisplayId() != -1 && delta.getTnt().getDisplayId() != this.mDisplayId) {
++            changed |= WINDOW_CONFIG_DISPLAY_ID;
++            setDisplayId(delta.getTnt().getDisplayId());
++        }
++        if (delta.getTnt().getTaskWindowState() != -1 && delta.getTnt().getTaskWindowState() != this.mTaskWindowState) {
++            changed |= WINDOW_CONFIG_TNT;
++            setTaskWindowState(delta.getTnt().getTaskWindowState());
++        }
++        if (delta.getTnt().getStackMode() != 0 && delta.getTnt().getStackMode() != this.mStackMode) {
++            changed |= WINDOW_CONFIG_TNT;
++            setStackMode(delta.getTnt().getStackMode());
++        }
++        return changed;
++    }
++
++    public int hashCode(int result) {
++        return (((result * 31) + this.mScreenMode) * 31) + this.mDisplayId;
++    }
++
++    public String toString() {
++        return " mScreenMode=" + this.mScreenMode + " mDisplayId=" + this.mDisplayId + " mTaskWindowState=" + Integer.toHexString(this.mTaskWindowState) + " mStackMode=" + Integer.toHexString(this.mStackMode);
++    }
++
++    public int getScreenMode() {
++        return this.mScreenMode;
++    }
++
++    public void setScreenMode(int mScreenMode) {
++        this.mScreenMode = mScreenMode;
++    }
++
++    public int getDisplayId() {
++        return this.mDisplayId;
++    }
++
++    public void setDisplayId(int mDisplayId) {
++        this.mDisplayId = mDisplayId;
++    }
++
++    public int getTaskWindowState() {
++        return this.mTaskWindowState;
++    }
++
++    public void setTaskWindowState(int mTaskWindowState) {
++        this.mTaskWindowState = mTaskWindowState;
++    }
++
++    public int getStackMode() {
++        return this.mStackMode;
++    }
++
++    public void setStackMode(int stackMode) {
++        this.mStackMode = stackMode;
++    }
++
++    public boolean isInPinStack() {
++        return getStackMode() == 2;
++    }
++
++    public boolean isAlwaysOnTop() {
++        if (isInPinStack()) {
++            return true;
++        }
++        return false;
++    }
++
++    public static String screenModeToString(int screenMode) {
++        if (screenMode == 0) {
++            return "undefined";
++        }
++        if (screenMode == 1) {
++            return "default";
++        }
++        if (screenMode == 2) {
++            return "pc";
++        }
++        return String.valueOf(screenMode);
++    }
++}
+--- a/services/core/java/com/android/server/wm/ConfigurationContainer.java
++++ b/services/core/java/com/android/server/wm/ConfigurationContainer.java
+@@ -16,6 +16,8 @@
+ 
+ package com.android.server.wm;
+ 
++import static android.app.ITntWindowConfiguration.SCREEN_MODE_DEFAULT;
++import static android.app.ITntWindowConfiguration.SCREEN_MODE_PC;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_ASSISTANT;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_DREAM;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
+@@ -597,6 +599,14 @@
+         onRequestedOverrideConfigurationChanged(mRequestsTmpConfig);
+     }
+ 
++    /** Applies the original TNT mode transition through the window configuration hierarchy. */
++    public void enterPcMode(boolean enter) {
++        mRequestsTmpConfig.setTo(getResolvedOverrideConfiguration());
++        mRequestsTmpConfig.windowConfiguration.getTnt().setScreenMode(
++                enter ? SCREEN_MODE_PC : SCREEN_MODE_DEFAULT);
++        onRequestedOverrideConfigurationChanged(mRequestsTmpConfig);
++    }
++
+     /** Sets the always on top flag for this configuration container.
+      *  When you call this function, make sure that the following functions are called as well to
+      *  keep proper z-order.
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -17,6 +17,7 @@
+ package com.android.server.wm;
+ 
+ import static android.app.ActivityTaskManager.INVALID_TASK_ID;
++import static android.app.ITntWindowConfiguration.SCREEN_MODE_DEFAULT;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_DREAM;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_RECENTS;
+@@ -2615,6 +2616,10 @@
+         config.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_NO;
+         config.navigationHidden = Configuration.NAVIGATIONHIDDEN_NO;
+         mWmService.mPolicy.adjustConfigurationLw(config, keyboardPresence, navigationPresence);
++
++        if (isDefaultDisplay) {
++            config.windowConfiguration.getTnt().setScreenMode(SCREEN_MODE_DEFAULT);
++        }
+     }
+ 
+     private int computeCompatSmallestWidth(boolean rotated, int dw, int dh) {
+--- /dev/null
++++ b/core/java/android/app/SmartisanDisplayMode.java
+@@ -0,0 +1,65 @@
++package android.app;
++
++import static android.app.ITntWindowConfiguration.SCREEN_MODE_PC;
++
++import android.content.Context;
++import android.content.res.Configuration;
++import android.os.SystemProperties;
++import android.util.Log;
++import android.view.Display;
++
++/** Display classification taken from the R2 SmtPCUtils window path. @hide */
++public final class SmartisanDisplayMode {
++    private static final String VIRTUAL_DISPLAY_PKG =
++            SystemProperties.get("persist.sys.virtual_display_pkg", "com.bytedance.wirelesscast");
++    private static final boolean SHOW_OVERLAY_DISPLAY =
++            SystemProperties.getBoolean("persist.easycast.show_overlay_display", false);
++
++    private SmartisanDisplayMode() {}
++
++    /** Matches the original SmtPCUtils.isValidExtDisplayId(Context) decision. */
++    public static boolean isValidExtDisplayId(Context context) {
++        return context != null
++                && (isPcMode(context.getResources().getConfiguration())
++                        || isValidExtDisplay(context.getDisplayNoVerify()));
++    }
++
++    static boolean isPcMode(Configuration config) {
++        return config != null && config.windowConfiguration.getTnt().getScreenMode() == SCREEN_MODE_PC;
++    }
++
++    /** Matches the ID-only check used by the original createDisplayContext path. */
++    static void applyDisplayContextMode(Configuration overrideConfig, int displayId) {
++        if (isExternalDisplayId(displayId)) {
++            overrideConfig.windowConfiguration.getTnt().setScreenMode(SCREEN_MODE_PC);
++        }
++    }
++
++    static boolean isValidExtDisplay(Display display) {
++        return display != null && isExternalDisplayId(display.getDisplayId())
++                && isValidExtDisplayType(display.getType(), display.getOwnerPackageName());
++    }
++
++    private static boolean isExternalDisplayId(int id) {
++        return id != Display.INVALID_DISPLAY && id != Display.DEFAULT_DISPLAY;
++    }
++
++    private static boolean isValidExtDisplayType(int type, String owner) {
++        return type == Display.TYPE_EXTERNAL || type == Display.TYPE_WIFI
++                || (type == Display.TYPE_VIRTUAL && isInPcModeList(owner))
++                || (SHOW_OVERLAY_DISPLAY && type == Display.TYPE_OVERLAY);
++    }
++
++    private static boolean isInPcModeList(String owner) {
++        String[] packages = {VIRTUAL_DISPLAY_PKG, "com.easycast.source", "com.easycast.sourcetest",
++                "com.smartisanos.boston.phone", "smt.tnt.virtual.display", "ScreenCastThread-display",
++                "com.smartisanos.smartfolder.aoa", "com.smartisanos.tntanywhere"};
++        for (String name : packages) {
++            if (name.equals(owner)) {
++                Log.i("SmtPCUtils", "isInPCModeList : " + owner);
++                return true;
++            }
++        }
++        return false;
++    }
++}
+--- a/core/java/android/app/ContextImpl.java
++++ b/core/java/android/app/ContextImpl.java
+@@ -2937,6 +2937,7 @@
+         Configuration overrideConfig = new Configuration();
+         overrideConfig.setTo(display.getDisplayAdjustments().getConfiguration(),
+                 ActivityInfo.CONFIG_WINDOW_CONFIGURATION, 1);
++        SmartisanDisplayMode.applyDisplayContextMode(overrideConfig, displayId);
+ 
+         context.setResources(createResources(mToken, mPackageInfo, mSplitName, displayId,
+                 overrideConfig, display.getDisplayAdjustments().getCompatibilityInfo(),

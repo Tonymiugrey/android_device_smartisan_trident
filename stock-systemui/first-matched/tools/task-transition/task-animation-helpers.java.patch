@@ -1,0 +1,74 @@
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
+@@ -744,6 +744,71 @@
+     }
+ 
+     @Nullable
++
++// Conservative handset-only variant. The stock task visuals do not own transition policy.
++private static int r1SosTaskAnimation(int type, TransitionInfo info,
++        TransitionInfo.Change current) {
++    if ((type != WindowManager.TRANSIT_OPEN && type != WindowManager.TRANSIT_CLOSE)
++            || type != info.getType() || info.getFlags() != 0 || info.getRootCount() != 1
++            || info.getRoot(0).getDisplayId() != android.view.Display.DEFAULT_DISPLAY) {
++        return 0;
++    }
++    if (!Flags.moveAnimationOptionsToChange() && info.getAnimationOptions() != null
++            && info.getAnimationOptions().getType() != ANIM_NONE) return 0;
++    TransitionInfo.Change opening = null;
++    TransitionInfo.Change closing = null;
++    for (TransitionInfo.Change c : info.getChanges()) {
++        // Unknown/auxiliary roles use native animation; never replace only one half.
++        if (!TransitionInfo.isIndependent(c, info) || c.getParent() != null
++                || c.getStartDisplayId() != android.view.Display.DEFAULT_DISPLAY
++                || c.getEndDisplayId() != android.view.Display.DEFAULT_DISPLAY
++                || c.getStartRotation() != c.getEndRotation()
++                || c.getEndFixedRotation() != android.app.WindowConfiguration.ROTATION_UNDEFINED
++                || c.getStartAbsBounds().isEmpty()
++                || !c.getStartAbsBounds().equals(c.getEndAbsBounds())
++                || (c.getFlags() & ~TransitionInfo.FLAG_FILLS_TASK) != 0
++                || (c.getAnimationOptions() != null
++                    && c.getAnimationOptions().getType() != ANIM_NONE)) return 0;
++        final android.app.ActivityManager.RunningTaskInfo t = c.getTaskInfo();
++        if (t == null || t.topActivity == null
++                || t.displayId != android.view.Display.DEFAULT_DISPLAY
++                || t.topActivityType != android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD
++                || t.getWindowingMode() != android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN) return 0;
++        if (c.getMode() == (type == WindowManager.TRANSIT_OPEN ? WindowManager.TRANSIT_OPEN : WindowManager.TRANSIT_TO_FRONT)) {
++            if (opening != null) return 0;
++            opening = c;
++        } else if (c.getMode() == (type == WindowManager.TRANSIT_CLOSE ? WindowManager.TRANSIT_CLOSE : WindowManager.TRANSIT_TO_BACK)) {
++            if (closing != null) return 0;
++            closing = c;
++        } else {
++            return 0;
++        }
++    }
++    if (opening == null || closing == null || (current != opening && current != closing)
++            || !opening.getStartAbsBounds().equals(closing.getStartAbsBounds())
++            || opening.getStartRotation() != closing.getStartRotation()) return 0;
++    final android.app.ActivityManager.RunningTaskInfo in = opening.getTaskInfo();
++    final android.app.ActivityManager.RunningTaskInfo out = closing.getTaskInfo();
++    if (in.userId != out.userId || in.taskId == out.taskId
++            || in.topActivity.getPackageName().equals(out.topActivity.getPackageName())) return 0;
++    if (type == WindowManager.TRANSIT_OPEN) {
++        return current == opening ? 0x010a00dd : 0x010a00de;
++    }
++    return current == opening ? 0x010a00db : 0x010a00dc;
++}
++
++
++private Animation r1SosLoadDefaultTask(int type, TransitionInfo info, TransitionInfo.Change change,
++        int wallpaperTransit, boolean isDreamTransition) {
++    if (wallpaperTransit != WALLPAPER_TRANSITION_NONE || isDreamTransition
++            || !mContext.getResources().getBoolean(0x011102c6)) {
++        return null;
++    }
++    final int id = r1SosTaskAnimation(type, info, change);
++    return id != 0 ? mTransitionAnimation.loadDefaultAnimationRes(id, change.getTaskInfo().userId)
++            : null;
++}
++
+     private Animation loadAnimation(@WindowManager.TransitionType int type,
+             @NonNull TransitionInfo info, @NonNull TransitionInfo.Change change,
+             int wallpaperTransit, boolean isDreamTransition) {

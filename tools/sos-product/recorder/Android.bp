@@ -1,0 +1,8 @@
+android_app_import {
+    name: "R2FoundationScreenRecorder",
+    apk: "R1DarwinScreenRecorder.apk",
+    filename: "R1DarwinScreenRecorder.apk",
+    default_dev_cert: true,
+    system_ext_specific: true,
+    dex_preopt: { enabled: false },
+}

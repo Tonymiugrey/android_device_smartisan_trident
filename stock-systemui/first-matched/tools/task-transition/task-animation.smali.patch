@@ -1,0 +1,529 @@
+--- a/com/android/wm/shell/transition/DefaultTransitionHandler.smali
++++ b/com/android/wm/shell/transition/DefaultTransitionHandler.smali
+@@ -2250,6 +2250,13 @@
+ 
+     .line 812
+     :cond_123
++    invoke-direct/range {p0 .. p5}, Lcom/android/wm/shell/transition/DefaultTransitionHandler;->r1SosLoadDefaultTask(ILandroid/window/TransitionInfo;Landroid/window/TransitionInfo$Change;IZ)Landroid/view/animation/Animation;
++    move-result-object v1
++    if-eqz v1, :r1_sos_use_default
++    move-object v4, v13
++    goto/16 :goto_150
++
++    :r1_sos_use_default
+     iget-object v5, v0, Lcom/android/wm/shell/transition/DefaultTransitionHandler;->mTransitionAnimation:Lcom/android/internal/policy/TransitionAnimation;
+ 
+     move/from16 v1, p1
+@@ -4564,3 +4571,512 @@
+ 
+     return v26
+ .end method
++.method private r1SosLoadDefaultTask(ILandroid/window/TransitionInfo;Landroid/window/TransitionInfo$Change;IZ)Landroid/view/animation/Animation;
++    .registers 7
++
++    .line 803
++    const/4 v0, 0x0
++
++    if-nez p4, :cond_2a
++
++    if-nez p5, :cond_2a
++
++    iget-object p4, p0, Lcom/android/wm/shell/transition/DefaultTransitionHandler;->mContext:Landroid/content/Context;
++
++    .line 804
++    invoke-virtual {p4}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
++
++    move-result-object p4
++
++    const p5, 0x11102c6
++
++    invoke-virtual {p4, p5}, Landroid/content/res/Resources;->getBoolean(I)Z
++
++    move-result p4
++
++    if-nez p4, :cond_15
++
++    goto :goto_2a
++
++    .line 807
++    :cond_15
++    invoke-static {p1, p2, p3}, Lcom/android/wm/shell/transition/DefaultTransitionHandler;->r1SosTaskAnimation(ILandroid/window/TransitionInfo;Landroid/window/TransitionInfo$Change;)I
++
++    move-result p1
++
++    .line 808
++    if-eqz p1, :cond_28
++
++    iget-object p2, p0, Lcom/android/wm/shell/transition/DefaultTransitionHandler;->mTransitionAnimation:Lcom/android/internal/policy/TransitionAnimation;
++
++    invoke-virtual {p3}, Landroid/window/TransitionInfo$Change;->getTaskInfo()Landroid/app/ActivityManager$RunningTaskInfo;
++
++    move-result-object p3
++
++    iget p3, p3, Landroid/app/ActivityManager$RunningTaskInfo;->userId:I
++
++    invoke-virtual {p2, p1, p3}, Lcom/android/internal/policy/TransitionAnimation;->loadDefaultAnimationRes(II)Landroid/view/animation/Animation;
++
++    move-result-object v0
++
++    goto :goto_29
++
++    .line 809
++    :cond_28
++    nop
++
++    .line 808
++    :goto_29
++    return-object v0
++
++    .line 805
++    :cond_2a
++    :goto_2a
++    return-object v0
++.end method
++
++
++.method private static r1SosTaskAnimation(ILandroid/window/TransitionInfo;Landroid/window/TransitionInfo$Change;)I
++    .registers 12
++
++    .line 751
++    const/4 v0, 0x2
++
++    const/4 v1, 0x0
++
++    const/4 v2, 0x1
++
++    if-eq p0, v2, :cond_7
++
++    if-ne p0, v0, :cond_14b
++
++    .line 752
++    :cond_7
++    invoke-virtual {p1}, Landroid/window/TransitionInfo;->getType()I
++
++    move-result v3
++
++    if-ne p0, v3, :cond_14b
++
++    invoke-virtual {p1}, Landroid/window/TransitionInfo;->getFlags()I
++
++    move-result v3
++
++    if-nez v3, :cond_14b
++
++    invoke-virtual {p1}, Landroid/window/TransitionInfo;->getRootCount()I
++
++    move-result v3
++
++    if-ne v3, v2, :cond_14b
++
++    .line 753
++    invoke-virtual {p1, v1}, Landroid/window/TransitionInfo;->getRoot(I)Landroid/window/TransitionInfo$Root;
++
++    move-result-object v3
++
++    invoke-virtual {v3}, Landroid/window/TransitionInfo$Root;->getDisplayId()I
++
++    move-result v3
++
++    if-eqz v3, :cond_25
++
++    goto/16 :goto_14b
++
++    .line 756
++    :cond_25
++    invoke-static {}, Lcom/android/internal/hidden_from_bootclasspath/com/android/window/flags/Flags;->moveAnimationOptionsToChange()Z
++
++    move-result v3
++
++    if-nez v3, :cond_3c
++
++    invoke-virtual {p1}, Landroid/window/TransitionInfo;->getAnimationOptions()Landroid/window/TransitionInfo$AnimationOptions;
++
++    move-result-object v3
++
++    if-eqz v3, :cond_3c
++
++    .line 757
++    invoke-virtual {p1}, Landroid/window/TransitionInfo;->getAnimationOptions()Landroid/window/TransitionInfo$AnimationOptions;
++
++    move-result-object v3
++
++    invoke-virtual {v3}, Landroid/window/TransitionInfo$AnimationOptions;->getType()I
++
++    move-result v3
++
++    if-eqz v3, :cond_3c
++
++    return v1
++
++    .line 758
++    :cond_3c
++    nop
++
++    .line 759
++    nop
++
++    .line 760
++    invoke-virtual {p1}, Landroid/window/TransitionInfo;->getChanges()Ljava/util/List;
++
++    move-result-object v3
++
++    invoke-interface {v3}, Ljava/util/List;->iterator()Ljava/util/Iterator;
++
++    move-result-object v3
++
++    const/4 v4, 0x0
++
++    move-object v5, v4
++
++    :goto_48
++    invoke-interface {v3}, Ljava/util/Iterator;->hasNext()Z
++
++    move-result v6
++
++    if-eqz v6, :cond_eb
++
++    invoke-interface {v3}, Ljava/util/Iterator;->next()Ljava/lang/Object;
++
++    move-result-object v6
++
++    check-cast v6, Landroid/window/TransitionInfo$Change;
++
++    .line 762
++    invoke-static {v6, p1}, Landroid/window/TransitionInfo;->isIndependent(Landroid/window/TransitionInfo$Change;Landroid/window/TransitionInfo;)Z
++
++    move-result v7
++
++    if-eqz v7, :cond_ea
++
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getParent()Landroid/window/WindowContainerToken;
++
++    move-result-object v7
++
++    if-nez v7, :cond_ea
++
++    .line 763
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getStartDisplayId()I
++
++    move-result v7
++
++    if-nez v7, :cond_ea
++
++    .line 764
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getEndDisplayId()I
++
++    move-result v7
++
++    if-nez v7, :cond_ea
++
++    .line 765
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getStartRotation()I
++
++    move-result v7
++
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getEndRotation()I
++
++    move-result v8
++
++    if-ne v7, v8, :cond_ea
++
++    .line 766
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getEndFixedRotation()I
++
++    move-result v7
++
++    const/4 v8, -0x1
++
++    if-ne v7, v8, :cond_ea
++
++    .line 767
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getStartAbsBounds()Landroid/graphics/Rect;
++
++    move-result-object v7
++
++    invoke-virtual {v7}, Landroid/graphics/Rect;->isEmpty()Z
++
++    move-result v7
++
++    if-nez v7, :cond_ea
++
++    .line 768
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getStartAbsBounds()Landroid/graphics/Rect;
++
++    move-result-object v7
++
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getEndAbsBounds()Landroid/graphics/Rect;
++
++    move-result-object v8
++
++    invoke-virtual {v7, v8}, Landroid/graphics/Rect;->equals(Ljava/lang/Object;)Z
++
++    move-result v7
++
++    if-eqz v7, :cond_ea
++
++    .line 769
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getFlags()I
++
++    move-result v7
++
++    and-int/lit16 v7, v7, -0x401
++
++    if-nez v7, :cond_ea
++
++    .line 770
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getAnimationOptions()Landroid/window/TransitionInfo$AnimationOptions;
++
++    move-result-object v7
++
++    if-eqz v7, :cond_ae
++
++    .line 771
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getAnimationOptions()Landroid/window/TransitionInfo$AnimationOptions;
++
++    move-result-object v7
++
++    invoke-virtual {v7}, Landroid/window/TransitionInfo$AnimationOptions;->getType()I
++
++    move-result v7
++
++    if-eqz v7, :cond_ae
++
++    goto :goto_ea
++
++    .line 772
++    :cond_ae
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getTaskInfo()Landroid/app/ActivityManager$RunningTaskInfo;
++
++    move-result-object v7
++
++    .line 773
++    if-eqz v7, :cond_e9
++
++    iget-object v8, v7, Landroid/app/ActivityManager$RunningTaskInfo;->topActivity:Landroid/content/ComponentName;
++
++    if-eqz v8, :cond_e9
++
++    iget v8, v7, Landroid/app/ActivityManager$RunningTaskInfo;->displayId:I
++
++    if-nez v8, :cond_e9
++
++    iget v8, v7, Landroid/app/ActivityManager$RunningTaskInfo;->topActivityType:I
++
++    if-ne v8, v2, :cond_e9
++
++    .line 776
++    invoke-virtual {v7}, Landroid/app/ActivityManager$RunningTaskInfo;->getWindowingMode()I
++
++    move-result v7
++
++    if-eq v7, v2, :cond_c7
++
++    goto :goto_e9
++
++    .line 777
++    :cond_c7
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getMode()I
++
++    move-result v7
++
++    if-ne p0, v2, :cond_cf
++
++    move v8, v2
++
++    goto :goto_d0
++
++    :cond_cf
++    const/4 v8, 0x3
++
++    :goto_d0
++    if-ne v7, v8, :cond_d7
++
++    .line 778
++    if-eqz v4, :cond_d5
++
++    return v1
++
++    .line 779
++    :cond_d5
++    move-object v4, v6
++
++    goto :goto_e6
++
++    .line 780
++    :cond_d7
++    invoke-virtual {v6}, Landroid/window/TransitionInfo$Change;->getMode()I
++
++    move-result v7
++
++    if-ne p0, v0, :cond_df
++
++    move v8, v0
++
++    goto :goto_e0
++
++    :cond_df
++    const/4 v8, 0x4
++
++    :goto_e0
++    if-ne v7, v8, :cond_e8
++
++    .line 781
++    if-eqz v5, :cond_e5
++
++    return v1
++
++    .line 782
++    :cond_e5
++    move-object v5, v6
++
++    .line 786
++    :goto_e6
++    goto/16 :goto_48
++
++    .line 784
++    :cond_e8
++    return v1
++
++    .line 776
++    :cond_e9
++    :goto_e9
++    return v1
++
++    .line 771
++    :cond_ea
++    :goto_ea
++    return v1
++
++    .line 787
++    :cond_eb
++    if-eqz v4, :cond_14a
++
++    if-eqz v5, :cond_14a
++
++    if-eq p2, v4, :cond_f3
++
++    if-ne p2, v5, :cond_14a
++
++    .line 788
++    :cond_f3
++    invoke-virtual {v4}, Landroid/window/TransitionInfo$Change;->getStartAbsBounds()Landroid/graphics/Rect;
++
++    move-result-object p1
++
++    invoke-virtual {v5}, Landroid/window/TransitionInfo$Change;->getStartAbsBounds()Landroid/graphics/Rect;
++
++    move-result-object v0
++
++    invoke-virtual {p1, v0}, Landroid/graphics/Rect;->equals(Ljava/lang/Object;)Z
++
++    move-result p1
++
++    if-eqz p1, :cond_14a
++
++    .line 789
++    invoke-virtual {v4}, Landroid/window/TransitionInfo$Change;->getStartRotation()I
++
++    move-result p1
++
++    invoke-virtual {v5}, Landroid/window/TransitionInfo$Change;->getStartRotation()I
++
++    move-result v0
++
++    if-eq p1, v0, :cond_10c
++
++    goto :goto_14a
++
++    .line 790
++    :cond_10c
++    invoke-virtual {v4}, Landroid/window/TransitionInfo$Change;->getTaskInfo()Landroid/app/ActivityManager$RunningTaskInfo;
++
++    move-result-object p1
++
++    .line 791
++    invoke-virtual {v5}, Landroid/window/TransitionInfo$Change;->getTaskInfo()Landroid/app/ActivityManager$RunningTaskInfo;
++
++    move-result-object v0
++
++    .line 792
++    iget v3, p1, Landroid/app/ActivityManager$RunningTaskInfo;->userId:I
++
++    iget v5, v0, Landroid/app/ActivityManager$RunningTaskInfo;->userId:I
++
++    if-ne v3, v5, :cond_149
++
++    iget v3, p1, Landroid/app/ActivityManager$RunningTaskInfo;->taskId:I
++
++    iget v5, v0, Landroid/app/ActivityManager$RunningTaskInfo;->taskId:I
++
++    if-eq v3, v5, :cond_149
++
++    iget-object p1, p1, Landroid/app/ActivityManager$RunningTaskInfo;->topActivity:Landroid/content/ComponentName;
++
++    .line 793
++    invoke-virtual {p1}, Landroid/content/ComponentName;->getPackageName()Ljava/lang/String;
++
++    move-result-object p1
++
++    iget-object v0, v0, Landroid/app/ActivityManager$RunningTaskInfo;->topActivity:Landroid/content/ComponentName;
++
++    invoke-virtual {v0}, Landroid/content/ComponentName;->getPackageName()Ljava/lang/String;
++
++    move-result-object v0
++
++    invoke-virtual {p1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
++
++    move-result p1
++
++    if-eqz p1, :cond_133
++
++    goto :goto_149
++
++    .line 794
++    :cond_133
++    if-ne p0, v2, :cond_13f
++
++    .line 795
++    if-ne p2, v4, :cond_13b
++
++    const p0, 0x10a00dd
++
++    goto :goto_13e
++
++    :cond_13b
++    const p0, 0x10a00de
++
++    :goto_13e
++    return p0
++
++    .line 797
++    :cond_13f
++    if-ne p2, v4, :cond_145
++
++    const p0, 0x10a00db
++
++    goto :goto_148
++
++    :cond_145
++    const p0, 0x10a00dc
++
++    :goto_148
++    return p0
++
++    .line 793
++    :cond_149
++    :goto_149
++    return v1
++
++    .line 789
++    :cond_14a
++    :goto_14a
++    return v1
++
++    .line 754
++    :cond_14b
++    :goto_14b
++    return v1
++.end method
++

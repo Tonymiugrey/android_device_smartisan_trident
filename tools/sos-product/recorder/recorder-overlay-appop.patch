@@ -1,0 +1,66 @@
+diff --git a/services/core/java/com/android/server/policy/PermissionPolicyService.java b/services/core/java/com/android/server/policy/PermissionPolicyService.java
+index deaa8d8feae1..f2b86b7cbadd 100644
+--- a/services/core/java/com/android/server/policy/PermissionPolicyService.java
++++ b/services/core/java/com/android/server/policy/PermissionPolicyService.java
+@@ -19,9 +19,11 @@ package com.android.server.policy;
+ import static android.Manifest.permission.POST_NOTIFICATIONS;
+ import static android.app.ActivityOptions.ANIM_REMOTE_ANIMATION;
+ import static android.app.AppOpsManager.MODE_ALLOWED;
++import static android.app.AppOpsManager.MODE_DEFAULT;
+ import static android.app.AppOpsManager.MODE_FOREGROUND;
+ import static android.app.AppOpsManager.MODE_IGNORED;
+ import static android.app.AppOpsManager.OP_NONE;
++import static android.app.AppOpsManager.OP_SYSTEM_ALERT_WINDOW;
+ import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
+ import static android.content.Intent.FLAG_ACTIVITY_NO_USER_ACTION;
+ import static android.content.pm.PackageManager.ACTION_REQUEST_PERMISSIONS;
+@@ -88,6 +90,7 @@ import com.android.internal.app.IAppOpsCallback;
+ import com.android.internal.app.IAppOpsService;
+ import com.android.internal.infra.AndroidFuture;
+ import com.android.internal.policy.AttributeCache;
++import com.android.internal.util.ArrayUtils;
+ import com.android.internal.util.IntPair;
+ import com.android.internal.util.function.pooled.PooledLambda;
+ import com.android.server.FgThread;
+@@ -581,6 +584,7 @@ public final class PermissionPolicyService extends SystemService {
+         // Force synchronization as permissions might have changed
+         t.traceBegin("Permission_synchronize_permissions-" + userId);
+         synchronizePermissionsAndAppOpsForUser(userId);
++        grantPreinstalledScreenRecorderOverlay(userId);
+         t.traceEnd();
+ 
+         // Tell observers we are initialized for this user.
+@@ -591,6 +595,33 @@ public final class PermissionPolicyService extends SystemService {
+         }
+     }
+ 
++    private void grantPreinstalledScreenRecorderOverlay(@UserIdInt int userId) {
++        final String packageName = "com.smartisanos.screenrecorder";
++        final Context userContext = getUserContext(getContext(), UserHandle.of(userId));
++        final PackageInfo recorder;
++        try {
++            recorder = userContext.getPackageManager().getPackageInfo(packageName, GET_PERMISSIONS);
++        } catch (NameNotFoundException e) {
++            return;
++        }
++        final ApplicationInfo application = recorder.applicationInfo;
++        if (application == null || !application.isSystemApp() || !application.isSystemExt()
++                || !ArrayUtils.contains(recorder.requestedPermissions,
++                        Manifest.permission.SYSTEM_ALERT_WINDOW)) {
++            return;
++        }
++
++        // Seed only the untouched AppOp. Settings saves an explicit mode when the user toggles it.
++        final AppOpsManager appOps = userContext.getSystemService(AppOpsManager.class);
++        if (appOps.unsafeCheckOpRawNoThrow(OP_SYSTEM_ALERT_WINDOW, application.uid, packageName)
++                == MODE_DEFAULT) {
++            final AppOpsManagerInternal policy = LocalServices.getService(
++                    AppOpsManagerInternal.class);
++            policy.setModeFromPermissionPolicy(OP_SYSTEM_ALERT_WINDOW, application.uid, packageName,
++                    MODE_ALLOWED, mAppOpsCallback);
++        }
++    }
++
+     @Override
+     public void onUserStopping(@NonNull TargetUser user) {
+         if (DEBUG) Slog.i(LOG_TAG, "onStopUser(" + user + ")");

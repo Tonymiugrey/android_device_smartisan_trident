@@ -1,0 +1,34 @@
+diff --git a/core/res/Android.bp b/core/res/Android.bp
+index be4fb8bdecfb..1cf3b0d01f17 100644
+--- a/core/res/Android.bp
++++ b/core/res/Android.bp
+@@ -102,8 +102,29 @@ genrule {
+         "$(location soong_zip) -o $(out) -C $$RES_DIR -D $$RES_DIR",
+ }
+ 
++
++// These IDs are an ABI for the original trident test APKs. The content-addressed
++// pin file is immutable: changing any entry must use its new SHA-named file.
++soong_config_module_type {
++    name: "r1_first_framework_res_defaults_type",
++    module_type: "java_defaults",
++    config_namespace: "r1_first_framework_res",
++    bool_variables: ["preserve_private_color_ids"],
++    properties: ["aaptflags"],
++}
++
++r1_first_framework_res_defaults_type {
++    name: "r1_first_preserve_framework_res_ids",
++    soong_config_variables: {
++        preserve_private_color_ids: {
++            aaptflags: ["--stable-ids", "frameworks/base/core/res/r1-74ea-power-stable-ids-f30398f9c695.txt"],
++        },
++    },
++}
++
+ android_app {
+     name: "framework-res",
++    defaults: ["r1_first_preserve_framework_res_ids"],
+     use_resource_processor: false,
+     sdk_version: "core_platform",
+     certificate: "platform",
