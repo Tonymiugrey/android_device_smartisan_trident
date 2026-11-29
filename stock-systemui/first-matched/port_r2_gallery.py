@@ -327,6 +327,7 @@ def prepare_share_uri(source, settings_framework):
 
     owner = "com/android/gallery3d/photoeditor/PhotoEditor2.smali"
     helper = Path("com/android/gallery3d/photoeditor/StockPhotoEditorShare")
+    volume_helper = Path("com/smartisan/gallery/util/StockGalleryStorage")
     output = Path(os.environ["R1_BUILD_OUTPUT"])
     candidate = output / "share-uri"
     candidate.mkdir()
@@ -350,18 +351,21 @@ public class FileProvider {
 """)
     classes = work / "classes"
     classes.mkdir()
-    java = Path(__file__).with_name("r2-gallery") / "StockPhotoEditorShare.java"
+    java = Path(__file__).with_name("r2-gallery")
     subprocess.run([JAVA.with_name("javac"), "--release", "11", "-cp", sdk, "-d", classes,
-                    java, stub], check=True)
+                    java / "StockPhotoEditorShare.java", java / "StockGalleryStorage.java",
+                    stub], check=True)
     dex = work / "dex"
     dex.mkdir()
     subprocess.run(["out/host/linux-x86/bin/d8", "--lib", sdk,
                     "--classpath", classes, "--min-api", "30", "--output", dex,
-                    classes / helper.with_suffix(".class")], check=True)
+                    classes / helper.with_suffix(".class"),
+                    classes / volume_helper.with_suffix(".class")], check=True)
     imported = work / "smali"
     disassemble(dex / "classes.dex", imported)
-    class_file = helper.with_suffix(".smali")
-    assert {p.relative_to(imported) for p in imported.rglob("*.smali")} == {class_file}
+    assert {p.relative_to(imported) for p in imported.rglob("*.smali")} == {
+        helper.with_suffix(".smali"), volume_helper.with_suffix(".smali"),
+    }
 
     # Gallery calls these stock getters for settings keys and calendar defaults.
     # They return literals and need no original settings service in the app.
@@ -395,6 +399,7 @@ public class FileProvider {
     storage_paths = "b/a/l/r.smali"
     media_sync = "com/smartisanos/gallery/data/DatabaseSyncService.smali"
     gallery_view = "com/smartisan/gallery/app/Gallery.smali"
+    storage_utils = "com/smartisan/gallery/util/StorageUtils.smali"
 
     def list_removable_storage(body):
         start = body.index('    const-string v0, "android.os.storage.StorageVolume"')
@@ -674,8 +679,36 @@ public class FileProvider {
         edit(tree / gallery_view, "startViewAction(Landroid/content/Intent;)V",
              use_stock_single_item_when_album_unavailable)
 
+        def hide_native_action_bar(body):
+            anchor = "    invoke-super {p0, p1}, Lcom/smartisan/gallery/app/AbstractGalleryActivity;->onCreate(Landroid/os/Bundle;)V"
+            return replace_once(body, anchor, anchor + """
+
+    invoke-virtual {p0}, Landroid/app/Activity;->getActionBar()Landroid/app/ActionBar;
+    move-result-object v0
+    if-eqz v0, :gallery_own_title
+    invoke-virtual {v0}, Landroid/app/ActionBar;->hide()V
+    :gallery_own_title""")
+
+        edit(tree / gallery_view, "onCreate(Landroid/os/Bundle;)V", hide_native_action_bar)
+
+        path = tree / storage_utils
+        old = "invoke-static {}, Lsmartisanos/api/StorageManagerSmt;->getExternalSdcardPath()Ljava/lang/String;"
+        edit(path, "getExternalSdcardPath()Ljava/lang/String;", lambda body: replace_once(body, old,
+             f"""invoke-static {{}}, Lcom/smartisan/gallery/app/GSApp;->context()Landroid/content/Context;
+    move-result-object v0
+    invoke-static {{v0}}, L{volume_helper};->removablePath(Landroid/content/Context;)Ljava/lang/String;"""))
+        edit(path, "isExternalEnable()Z", lambda body: replace_once(body, old,
+             "invoke-static {}, Lcom/smartisan/gallery/util/StorageUtils;->getExternalSdcardPath()Ljava/lang/String;"))
+        # The factory method and its own fallback resolve the same R2 user path.
+        edit(path, "getDoppelgangerUserPath()Ljava/lang/String;", lambda body: """.method public static getDoppelgangerUserPath()Ljava/lang/String;
+    .registers 1
+    const-string v0, "/storage/emulated/10"
+    return-object v0
+.end method""")
+
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
-                       media_receiver, video_player, status_bar_receiver, media_sync, gallery_view}
+                       media_receiver, video_player, status_bar_receiver, media_sync, gallery_view,
+                       storage_utils}
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
             work, dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
     # The first stock DEX already uses every field index. Load the additions in
