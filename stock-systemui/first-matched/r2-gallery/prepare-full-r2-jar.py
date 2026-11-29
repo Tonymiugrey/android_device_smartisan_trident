@@ -26,7 +26,10 @@ parser.add_argument("--menu-focus", action="store_true")
 parser.add_argument("--menu-title-framework", type=Path)
 parser.add_argument("--menu-navigation-insets", action="store_true")
 parser.add_argument("--menu-display-mode", action="store_true")
+parser.add_argument("--resolver-widgets", action="store_true")
 args = parser.parse_args()
+if args.resolver_widgets and not args.menu_title_framework:
+    parser.error("--resolver-widgets needs --menu-title-framework")
 source = args.source
 if digest(source) != STOCK_SHA256:
     raise ValueError(f"Unexpected source {source}")
@@ -212,6 +215,65 @@ if args.menu_title_framework:
     edit(tree / menu, "init()V", lambda method: replace_once(
         method, "    const v3, 0x10203bb", "    const v3, 0x20800fd"))
     expected_changes[menu] = canonical_smali_digest(tree / menu)
+
+if args.resolver_widgets:
+    framework_dex = f"{args.menu_title_framework}/classes4.dex"
+    widget_roots = (
+        "Lsmartisanos/view/PagerAdapter", "Lsmartisanos/view/ViewPager",
+        "Lsmartisanos/app/IndicatorView",
+    )
+    available = subprocess.check_output(
+        [JAVA, "-jar", SMALI / "baksmali.jar", "list", "classes", framework_dex],
+        text=True,
+    ).splitlines()
+    wanted = [name for name in available if any(
+        name == root + ";" or name.startswith(root + "$") for root in widget_roots)]
+    assert len(wanted) == 21
+    widgets = work / "resolver-widgets"
+    found = disassemble(framework_dex, widgets, wanted)
+    assert set(found) == {Path(name[1:-1] + ".smali") for name in wanted}
+    assert not original.keys() & found.keys()
+    for relative, checksum in found.items():
+        target = tree / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((widgets / relative).read_bytes())
+        added[relative] = checksum
+
+    indicator = Path("smartisanos/app/IndicatorView.smali")
+    code = (tree / indicator).read_text()
+    # Use the same R2 dimensions, colors and accessibility strings from package 0x02.
+    for old, new in {
+        "0x1060154": "0x204007a", "0x1060153": "0x2040079",
+        "0x1050107": "0x207009b", "0x1040424": "0x2050092",
+    }.items():
+        assert old in code
+        code = code.replace(old, new)
+    code = replace_once(code,
+        "    sget-object v6, Lcom/android/internal/R$styleable;->IndicatorView:[I\n",
+        """    const v6, 0x2010046
+
+    const v7, 0x2010047
+
+    const v8, 0x2010048
+
+    filled-new-array {v6, v7, v8}, [I
+
+    move-result-object v6
+""")
+    # The resource package assigns ascending IDs to fillColor, pageColor, radius.
+    code = replace_once(code,
+        "    const/4 v8, 0x2\n\n    invoke-virtual {v6, v8, v3}",
+        "    const/4 v8, 0x1\n\n    invoke-virtual {v6, v8, v3}")
+    code = replace_once(code,
+        "    invoke-virtual {v6, v2, v4}, Landroid/content/res/TypedArray;->getColor",
+        "    const/4 v8, 0x0\n\n    invoke-virtual {v6, v8, v4}, "
+        "Landroid/content/res/TypedArray;->getColor")
+    code = replace_once(code,
+        "    invoke-virtual {v6, v0, v5}, Landroid/content/res/TypedArray;->getDimension",
+        "    const/4 v7, 0x2\n\n    invoke-virtual {v6, v7, v5}, "
+        "Landroid/content/res/TypedArray;->getDimension")
+    (tree / indicator).write_text(code)
+    added[indicator] = canonical_smali_digest(tree / indicator)
 
 if args.menu_navigation_insets:
     helper = Path("smartisanos/util/StockMenuNavigationInsets")
