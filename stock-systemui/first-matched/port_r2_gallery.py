@@ -1,0 +1,298 @@
+"""Stage the stock R2 Gallery manifest for the Android 15 local Gallery port."""
+
+from hashlib import file_digest, sha256
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from zipfile import ZipFile
+
+
+AAPT = Path("out/host/linux-x86/bin/aapt2")
+PROTO = Path("frameworks/base/tools/aapt2")
+ANDROID = "http://schemas.android.com/apk/res/android"
+MANIFEST = "AndroidManifest.xml"
+MANIFEST_BASE_SHA256 = "be8d8939989a7998a739e67b690480a7bf229900314e88fcda430b395ba90a73"
+PLATFORM_BASE_SHA256 = "7e09b9992b57df9606a2a0076a7b74d96aad52d4ce4334cd8c53ef1b788ad11a"
+LOCAL_ENTRY_SHA256 = "e309147f68663f863c8a004ff7741ba2a9b69052434e15f76d8e6cba93aa9fbe"
+SYSTEM_LIBRARY_BASE_SHA256 = "1b764eb3a5cea2bc035caa60b7a55bd87df3d9f46836d151e2a6938ac1809166"
+STOCK_SHA256 = "cd03d21585bc3f5bf7a72709c4826f5b59988036669ff82327d9e3826710ced8"
+SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))", re.I)
+FOLDER_LIBRARY = "smartisanos.folder"
+
+
+def attribute(element, name):
+    return next((a for a in element.attribute if a.namespace_uri == ANDROID and a.name == name),
+                None)
+
+
+def name_of(element):
+    name = attribute(element, "name")
+    return name.value if name is not None else ""
+
+
+def edit_manifest(root):
+    sdk, = [n.element for n in root.child if n.element.name == "uses-sdk"]
+    app, = [n.element for n in root.child if n.element.name == "application"]
+    target = attribute(sdk, "targetSdkVersion")
+    assert target.compiled_item.prim.int_decimal_value == 28
+    target.value = "35"
+    target.compiled_item.prim.int_decimal_value = 35
+
+    # The local port has no network transport. Keep network-state inspection available to
+    # stock callers while the cloud entry points and local startup are being adapted.
+    old_permissions = {
+        "android.permission.INTERNET",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+    }
+    for index in range(len(root.child) - 1, -1, -1):
+        child = root.child[index].element
+        if child.name == "uses-permission" and name_of(child) in old_permissions:
+            del root.child[index]
+    declared = {name_of(n.element) for n in root.child
+                if n.element.name == "uses-permission"}
+    for medium in ("IMAGES", "VIDEO", "VISUAL_USER_SELECTED"):
+        permission_name = "android.permission.READ_MEDIA_" + medium
+        if permission_name in declared:
+            continue
+        permission = root.child.add().element
+        permission.name = "uses-permission"
+        name = permission.attribute.add(namespace_uri=ANDROID, name="name",
+                                        resource_id=0x01010003)
+        name.value = permission_name
+
+    for node in app.child:
+        component = node.element
+        if component.name not in {"activity", "activity-alias", "receiver", "service"}:
+            continue
+        if not any(child.element.name == "intent-filter" for child in component.child):
+            continue
+        if attribute(component, "exported") is None:
+            # An intent-filter used to imply exported=true. Preserve that behavior only
+            # where the OEM already exposed the component; explicit restrictions win.
+            exported = component.attribute.add(namespace_uri=ANDROID, name="exported",
+                                                resource_id=0x01010010, value="true")
+            exported.compiled_item.prim.boolean_value = True
+
+
+def set_boolean(element, name, resource_id, value):
+    entry = attribute(element, name)
+    if entry is None:
+        entry = element.attribute.add(namespace_uri=ANDROID, name=name, resource_id=resource_id)
+    else:
+        assert entry.resource_id == resource_id
+    entry.value = str(value).lower()
+    entry.compiled_item.prim.boolean_value = value
+
+
+def use_folder_system_library(root):
+    app, = [n.element for n in root.child if n.element.name == "application"]
+    assert not any(n.element.name == "uses-library" and name_of(n.element) == FOLDER_LIBRARY
+                   for n in app.child)
+    library = app.child.add().element
+    library.name = "uses-library"
+    library.attribute.add(namespace_uri=ANDROID, name="name", resource_id=0x01010003,
+                          value=FOLDER_LIBRARY)
+    set_boolean(library, "required", 0x0101028e, True)
+
+
+def prepare_manifest(source, expected=STOCK_SHA256, transform=edit_manifest,
+                     filename="R2Gallery-manifest-base.apk"):
+    with source.open("rb") as stream:
+        assert file_digest(stream, "sha256").hexdigest() == expected, source
+    output = Path(os.environ["R1_BUILD_OUTPUT"])
+    scratch = Path(os.environ["R1_BUILD_SCRATCH"])
+    proto = scratch / "resources-proto"
+    proto.mkdir()
+    subprocess.run(["protoc", f"--python_out={proto}", PROTO / "Resources.proto",
+                    PROTO / "Configuration.proto"], check=True)
+    sys.path.insert(0, str(proto))
+    from frameworks.base.tools.aapt2.Resources_pb2 import XmlNode
+
+    proto_apk = scratch / "r2-original-proto.apk"
+    edited_apk = scratch / "r2-edited-proto.apk"
+    binary_apk = scratch / "r2-edited-binary.apk"
+    subprocess.run([AAPT, "convert", "--output-format", "proto", "-o", proto_apk, source],
+                   check=True)
+    with ZipFile(proto_apk) as stock, ZipFile(edited_apk, "x") as edited:
+        manifest = XmlNode.FromString(stock.read(MANIFEST))
+        transform(manifest.element)
+        for member in stock.infolist():
+            if not SIGNATURE.fullmatch(member.filename):
+                data = (manifest.SerializeToString() if member.filename == MANIFEST
+                        else stock.read(member))
+                edited.writestr(member, data)
+    subprocess.run([AAPT, "convert", "--output-format", "binary", "-o", binary_apk,
+                    edited_apk], check=True)
+    candidate = output / filename
+    with ZipFile(source) as stock, ZipFile(binary_apk) as edits, ZipFile(candidate, "x") as apk:
+        manifest = edits.read(MANIFEST)
+        members = [m for m in stock.infolist() if not SIGNATURE.fullmatch(m.filename)]
+        for member in members:
+            apk.writestr(member, manifest if member.filename == MANIFEST else stock.read(member))
+    with ZipFile(source) as stock, ZipFile(candidate) as apk:
+        assert set(apk.namelist()) == {m.filename for m in members}
+        assert all(apk.read(m.filename) == stock.read(m.filename)
+                   for m in members if m.filename != MANIFEST)
+    print(candidate)
+
+
+def canonical_smali_digest(path):
+    # The OEM explicitly encodes VM-default field values that smali omits on assembly.
+    code = path.read_text()
+    code = re.sub(r"(?m)^(\.field .*:Z) = false$", r"\1", code)
+    code = re.sub(r"(?m)^(\.field .*:I) = 0x0$", r"\1", code)
+    code = re.sub(r"(?m)^(\.field .*:(?:L[^\n]+;|\[[^\s]+)) = null$", r"\1", code)
+    return sha256(code.encode()).hexdigest()
+
+
+def prepare_navigation(source):
+    sys.dont_write_bytecode = True
+    from port_shortcuts_location import (
+        GALLERY_TRACKER, JAVA, disassemble, edit, gallery_media_permission, prepare,
+        replace_once, write_gallery_local_tracker,
+    )
+
+    gallery = "com/smartisan/gallery/app/Gallery.smali"
+    media_set = "com/smartisan/gallery/data/MediaSet.smali"
+    cloud_observer = "com/smartisan/gallery/util/CloudSync.smali"
+    permission_utils = "c/j/b/f/b/j.smali"
+    helper = "org/opensmartisanos/gallery/r2/R2GalleryNavigationInsets"
+    output = Path(os.environ["R1_BUILD_OUTPUT"])
+    scratch = Path(os.environ["R1_BUILD_SCRATCH"])
+    classes = scratch / "navigation-java"
+    dex = scratch / "navigation-dex"
+    classes.mkdir()
+    dex.mkdir()
+    sdk = Path("prebuilts/sdk/35/public/android.jar")
+    java = Path(__file__).with_name("R2GalleryNavigationInsets.java")
+    subprocess.run([JAVA.with_name("javac"), "--release", "11", "-cp", sdk,
+                    "-d", classes, java], check=True)
+    subprocess.run(["out/host/linux-x86/bin/d8", "--lib", sdk, "--min-api", "35",
+                    "--output", dex, classes / (helper + ".class")], check=True)
+
+    def replace_navigation_flag(method):
+        start = method.index("    sget-boolean v0, Lc/j/b/f/b/c;->c:Z")
+        end = method.index("    .line 7\n", start)
+        old = method[start:end]
+        assert "->setSmartisanNavigationFlag()V" in old
+        assert old.count(":cond_1f") == 1
+        assert method.count(":cond_1f") == 2 and "    :cond_1f" in method[end:]
+        call = f"    invoke-static {{p0}}, L{helper};->install(Landroid/app/Activity;)V\n\n"
+        return method[:start] + call + method[end:]
+
+    def patch(tree):
+        disassemble(dex / "classes.dex", tree)
+        edit(tree / gallery, "onCreate(Landroid/os/Bundle;)V", replace_navigation_flag)
+        write_gallery_local_tracker(tree)
+        edit(tree / permission_utils, "e(Landroid/content/Context;)Z", gallery_media_permission)
+        # Preserve the SOS sync classes and delegates without advertising local
+        # Cloud Gallery availability or starting its content observer.
+        edit(tree / media_set, "isCloudEnable()Z",
+             lambda body: replace_once(body, "const/4 v0, 0x1", "const/4 v0, 0x0"))
+
+        def disable_observer_discovery(body):
+            start = body.index('    const-string v1, "com.smartisanos.cloudgallery"')
+            assert "->getPackageInfo(" in body[start:]
+            return body[:start] + "    return-void\n.end method"
+
+        edit(tree / cloud_observer, "<init>(Landroid/content/Context;)V",
+             disable_observer_discovery)
+
+    candidate = output / "navigation"
+    candidate.mkdir()
+    prepare(source, MANIFEST_BASE_SHA256, patch,
+            {gallery, media_set, cloud_observer, permission_utils},
+            candidate, output,
+            added={helper + ".smali", helper + "$$ExternalSyntheticLambda0.smali", GALLERY_TRACKER},
+            dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--navigation", action="store_true")
+    mode.add_argument("--local-entry", action="store_true")
+    mode.add_argument("--system-library", action="store_true")
+    mode.add_argument("--window-compat", action="store_true")
+    args = parser.parse_args()
+    if args.navigation:
+        prepare_navigation(args.source)
+    elif args.local_entry:
+        prepare_local_entry(args.source)
+    elif args.system_library:
+        prepare_manifest(args.source, LOCAL_ENTRY_SHA256, use_folder_system_library,
+                         "R2GallerySmartisan.apk")
+    elif args.window_compat:
+        prepare_window_compat(args.source)
+    else:
+        prepare_manifest(args.source)
+
+
+def prepare_local_entry(source):
+    sys.dont_write_bytecode = True
+    from port_shortcuts_location import edit, prepare, replace_once
+
+    gallery = "com/android/gallery3d/app/Gallery"
+    permission_click = gallery + "$b"
+    output = Path(os.environ["R1_BUILD_OUTPUT"])
+    candidate = output / "local-entry"
+    candidate.mkdir()
+
+    def keep_local_launch(body):
+        start = body.index("    .line 15\n")
+        local = body.index("    .line 26\n", start)
+        cloud_checks = body[start:local]
+        assert "->f(Landroid/content/Context;)Z" in cloud_checks
+        assert "->i(Landroid/content/Context;)Z" in cloud_checks
+        local_flags = "    const/4 v2, 0x2\n    const/4 v3, 0x0\n    const/4 v4, 0x1\n\n"
+        return body[:start] + local_flags + body[local:]
+
+    def request_media(body):
+        old = "    invoke-static {p1}, Lc/j/b/f/b/j;->a(Landroid/app/Activity;)V"
+        body = replace_once(body, "    .registers 3", "    .registers 6")
+        return replace_once(body, old, """    const-string v0, "android.permission.READ_MEDIA_IMAGES"
+    const-string v1, "android.permission.READ_MEDIA_VIDEO"
+    const-string v2, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+    filled-new-array {v0, v1, v2}, [Ljava/lang/String;
+    move-result-object v0
+    const/16 v1, 0x5252
+    invoke-virtual {p1, v0, v1}, Landroid/app/Activity;->requestPermissions([Ljava/lang/String;I)V""")
+
+    def patch(tree):
+        edit(tree / (gallery + ".smali"), "a()Z", keep_local_launch)
+        edit(tree / (permission_click + ".smali"), "onClick(Landroid/content/DialogInterface;I)V",
+             request_media)
+
+    prepare(source, PLATFORM_BASE_SHA256, patch,
+            {gallery + ".smali", permission_click + ".smali"}, candidate, output,
+            smali_digest=canonical_smali_digest)
+
+
+def prepare_window_compat(source):
+    sys.dont_write_bytecode = True
+    from port_shortcuts_location import edit, prepare, replace_once
+
+    owner = "com/smartisan/gallery/app/AbstractGalleryActivity"
+    output = Path(os.environ["R1_BUILD_OUTPUT"])
+    candidate = output / "window-compat"
+    candidate.mkdir()
+
+    def patch(tree):
+        activity = tree / (owner + ".smali")
+        # In R2 framework the flag is only stored, copied and parceled.
+        # A15 has no corresponding flag. Keep the original resume/render path.
+        call = f"    invoke-direct {{p0}}, L{owner};->setDrawDuringAnimation()V\n\n"
+        edit(activity, "onResume()V", lambda body: replace_once(body, "    .line 3\n" + call, ""))
+        edit(activity, "setDrawDuringAnimation()V", lambda body: "")
+
+    prepare(source, SYSTEM_LIBRARY_BASE_SHA256, patch, {owner + ".smali"}, candidate, output,
+            dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
+
+
+if __name__ == "__main__":
+    main()
