@@ -798,17 +798,25 @@ public class FileProvider {
         edit(tree / gallery_view, "startViewAction(Landroid/content/Intent;)V",
              use_stock_single_item_when_album_unavailable)
 
-        def hide_native_action_bar(body):
+        def disable_native_title_before_layout(body):
             anchor = "    invoke-super {p0, p1}, Lcom/smartisan/gallery/app/AbstractGalleryActivity;->onCreate(Landroid/os/Bundle;)V"
-            return replace_once(body, anchor, anchor + """
+            return replace_once(body, anchor, """    const/4 v0, 0x1
+    invoke-virtual {p0, v0}, Landroid/app/Activity;->requestWindowFeature(I)Z
 
-    invoke-virtual {p0}, Landroid/app/Activity;->getActionBar()Landroid/app/ActionBar;
-    move-result-object v0
-    if-eqz v0, :gallery_own_title
-    invoke-virtual {v0}, Landroid/app/ActionBar;->hide()V
-    :gallery_own_title""")
+""" + anchor)
 
-        edit(tree / gallery_view, "onCreate(Landroid/os/Bundle;)V", hide_native_action_bar)
+        edit(tree / gallery_view, "onCreate(Landroid/os/Bundle;)V", disable_native_title_before_layout)
+
+        def address_sync_alarm_to_gallery(body):
+            old = "    invoke-static {p0, v1, v0, v1}, Landroid/app/PendingIntent;->getBroadcast"
+            new = """    invoke-virtual {p0}, Landroid/content/Context;->getPackageName()Ljava/lang/String;
+    move-result-object v2
+    invoke-virtual {v0, v2}, Landroid/content/Intent;->setPackage(Ljava/lang/String;)Landroid/content/Intent;
+    const v2, 0x04000000
+    invoke-static {p0, v1, v0, v2}, Landroid/app/PendingIntent;->getBroadcast"""
+            return replace_once(body, old, new)
+
+        edit(tree / media_sync, "handleResetAlarm()V", address_sync_alarm_to_gallery)
 
         path = tree / storage_utils
         old = "invoke-static {}, Lsmartisanos/api/StorageManagerSmt;->getExternalSdcardPath()Ljava/lang/String;"
