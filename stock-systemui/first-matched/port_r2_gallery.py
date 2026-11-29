@@ -705,6 +705,9 @@ public class FileProvider {
     album_move_task = "com/smartisan/gallery/app/MovePhotosTask.smali"
     navigation_insets = "org/opensmartisanos/gallery/r2/R2GalleryNavigationInsets.smali"
     bucket_cache = "com/smartisanos/gallery/data/BucketCache.smali"
+    fixed_navigation = "com/smartisan/gallery/util/FixedNavigationBarUtils.smali"
+    nfc_wrapper = "com/smartisan/gallery/app/NfcWrapper.smali"
+    photo_sharing = "com/smartisan/gallery/util/ShareUtil.smali"
 
     def adapt_gallery_runtime(tree):
         old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
@@ -902,6 +905,54 @@ public class FileProvider {
              "getBucketItem(Landroid/content/Context;Ljava/lang/String;)Lcom/smartisanos/gallery/data/BucketItem;",
              use_local_bucket_state)
 
+        # R2's private flag is unrelated to navigation on the A15 Window.
+        # Keep the original public fullscreen and system UI visibility calls.
+        def omit_obsolete_fixed_flag(body):
+            start = body.index("    const/16 v0, 0x200")
+            stop = body.index("    .line 2\n", start)
+            assert "->addPrivateFlags(I)V" in body[start:stop]
+            return body[:start] + body[stop:]
+
+        def omit_obsolete_flag_reset(body):
+            start = body.index("    .line 1\n")
+            stop = body.index("    const/16 v0, 0x400", start)
+            assert "->privateFlags:I" in body[start:stop]
+            return body[:start] + body[stop:]
+
+        edit(tree / fixed_navigation, "fixedNavigationBar(Landroid/view/Window;)V",
+             omit_obsolete_fixed_flag)
+        edit(tree / fixed_navigation, "resetNavigationBar(Landroid/view/Window;)V",
+             omit_obsolete_flag_reset)
+
+        def retire_beam_callback(body):
+            assert "->setAppCallback(" in body
+            return """.method public destroy()V
+    .registers 2
+    const/4 v0, 0x0
+    iput-object v0, p0, Lcom/smartisan/gallery/app/NfcWrapper;->mNfcAdapter:Landroid/nfc/NfcAdapter;
+    return-void
+.end method"""
+
+        edit(tree / nfc_wrapper, "destroy()V", retire_beam_callback)
+
+        def open_stock_sharing_dialog(body):
+            old_flags = "    invoke-virtual {p1, v0}, Landroid/content/Intent;->setFlags(I)Landroid/content/Intent;"
+            body = replace_once(body, old_flags, """    invoke-virtual {p1, v0}, Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;
+    const/4 v0, 0x1
+    invoke-virtual {p1, v0}, Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;""")
+            start = body.index("    invoke-static {p1, v1}, Landroid/content/Intent;->createChooser")
+            end = body.index("    :try_end_3e\n", start)
+            assert "->startActivity(Landroid/content/Intent;)V" in body[start:end]
+            return body[:start] + """    check-cast p0, Landroid/app/Activity;
+    new-instance v1, Lsmartisanos/app/ResolverDialog;
+    invoke-direct {v1, p0, p1}, Lsmartisanos/app/ResolverDialog;-><init>(Landroid/content/Context;Landroid/content/Intent;)V
+    invoke-virtual {v1}, Lsmartisanos/app/ResolverDialog;->show()V
+""" + body[end:]
+
+        edit(tree / photo_sharing,
+             "share(Lcom/smartisan/gallery/app/GalleryActivity;Ljava/util/ArrayList;)Z",
+             open_stock_sharing_dialog)
+
         path = tree / storage_utils
         old = "invoke-static {}, Lsmartisanos/api/StorageManagerSmt;->getExternalSdcardPath()Ljava/lang/String;"
         edit(path, "getExternalSdcardPath()Ljava/lang/String;", lambda body: replace_once(body, old,
@@ -1000,7 +1051,8 @@ public class FileProvider {
 
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
                        media_receiver, video_player, status_bar_receiver, media_sync, gallery_view,
-                       storage_utils, album_move_task, navigation_insets, bucket_cache}
+                       storage_utils, album_move_task, navigation_insets, bucket_cache,
+                       fixed_navigation, nfc_wrapper, photo_sharing}
     runtime_changes.update(f"com/smartisan/gallery/app/InputBucketDialog{suffix}.smali"
                            for suffix in ("", "$1", "$2", "$8"))
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,

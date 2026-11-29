@@ -196,6 +196,7 @@ if args.menu_title_framework:
     # Both namespaces are in the same R2 release. The standalone package
     # carries the equivalent title and selector XMLs under package ID 0x02.
     resource_ids = {
+        "0x1020016": "0x20801b2",  # id/title
         "0x102022b": "0x2080035",  # id/btn_cancel_left
         "0x102022c": "0x2080036",  # id/btn_cancel_right
         "0x10203bb": "0x20800fd",  # id/menu_dialog_title_bar_container
@@ -819,6 +820,16 @@ if args.resolver_dialog_resources:
         code = replace_once(code, old_resolve_info, "")
         target.write_text(code)
         added[comparator] = canonical_smali_digest(target)
+
+    resolver = Path("smartisanos/app/ResolverDialog.smali")
+    # This dialog belongs to the Gallery process. Its own user is the default
+    # launch user. Asking ActivityManager for the foreground user requires a
+    # cross-user permission that Android 15 does not grant to this Gallery.
+    code = replace_once((tree / resolver).read_text(),
+                        "Landroid/app/ActivityManager;->getCurrentUser()I",
+                        "Landroid/os/UserHandle;->myUserId()I")
+    (tree / resolver).write_text(code)
+    added[resolver] = canonical_smali_digest(tree / resolver)
 
 
 if args.menu_navigation_insets:
