@@ -452,6 +452,7 @@ def prepare_share_uri(source, settings_framework):
     location_component = "com/android/gallery3d/ui/EditorLocationComponent.smali"
     helper = Path("com/android/gallery3d/photoeditor/StockPhotoEditorShare")
     volume_helper = Path("com/smartisan/gallery/util/StockGalleryStorage")
+    gesture_helper = Path("com/android/gallery3d/photoeditor/view/StockEditorGestures")
     output = Path(os.environ["R1_BUILD_OUTPUT"])
     candidate = output / "share-uri"
     candidate.mkdir()
@@ -487,17 +488,19 @@ public class FileProvider {
     java = Path(__file__).with_name("r2-gallery")
     subprocess.run([JAVA.with_name("javac"), "--release", "11", "-cp", sdk, "-d", classes,
                     java / "StockPhotoEditorShare.java", java / "StockGalleryStorage.java",
-                    stub], check=True)
+                    java / "StockEditorGestures.java", stub], check=True)
     dex = work / "dex"
     dex.mkdir()
     subprocess.run(["out/host/linux-x86/bin/d8", "--lib", sdk,
                     "--classpath", classes, "--min-api", "30", "--output", dex,
                     classes / helper.with_suffix(".class"),
-                    classes / volume_helper.with_suffix(".class")], check=True)
+                    classes / volume_helper.with_suffix(".class"),
+                    classes / gesture_helper.with_suffix(".class")], check=True)
     imported = work / "smali"
     disassemble(dex / "classes.dex", imported)
     assert {p.relative_to(imported) for p in imported.rglob("*.smali")} == {
         helper.with_suffix(".smali"), volume_helper.with_suffix(".smali"),
+        gesture_helper.with_suffix(".smali"),
     }
 
     # Gallery calls these stock getters for settings keys and calendar defaults.
@@ -628,9 +631,9 @@ public class FileProvider {
     const/4 v2, 0x4
 
     invoke-virtual {p2, v0, v2}, Lsmartisanos/api/GestureDetectorSmt;->setUserTouchSlop(Landroid/view/GestureDetector;I)V"""
-        a15_slop = """    const/4 v2, 0x4
+        a15_slop = f"""    const/4 v2, 0x4
 
-    invoke-virtual {p2, v2}, Landroid/view/GestureDetector;->setSmartisanTouchSlop(I)V"""
+    invoke-static {{p2, v2}}, L{gesture_helper};->setDoodleTouchSlop(Landroid/view/GestureDetector;I)V"""
         edit(tree / gesture, "<init>(Landroid/content/Context;"
              "Lcom/android/gallery3d/photoeditor/view/CommonGestureRecognizer$Listener;)V",
              lambda body: replace_once(body, stock_slop, a15_slop))
@@ -874,6 +877,17 @@ public class FileProvider {
 
     move-result-object p2
 
+    const-string p0, "com.smartisanos.gallery.KEEP_ACTIVE"
+
+    invoke-virtual {p0, p2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result p0
+
+    if-eqz p0, :check_media_mount
+
+    return-void
+
+    :check_media_mount
     const-string p0, "android.intent.action.MEDIA_MOUNTED"
 
     invoke-virtual {p0, p2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
@@ -952,16 +966,19 @@ public class FileProvider {
 
         edit(tree / gallery_view, "onCreate(Landroid/os/Bundle;)V", disable_native_title_before_layout)
 
-        def address_sync_alarm_to_gallery(body):
-            old = "    invoke-static {p0, v1, v0, v1}, Landroid/app/PendingIntent;->getBroadcast"
-            new = """    invoke-virtual {p0}, Landroid/content/Context;->getPackageName()Ljava/lang/String;
-    move-result-object v2
-    invoke-virtual {v0, v2}, Landroid/content/Intent;->setPackage(Ljava/lang/String;)Landroid/content/Intent;
-    const v2, 0x04000000
-    invoke-static {p0, v1, v0, v2}, Landroid/app/PendingIntent;->getBroadcast"""
-            return replace_once(body, old, new)
+        def omit_local_keepalive(body):
+            assert '"com.smartisanos.gallery.KEEP_ACTIVE"' in body
+            assert "Landroid/app/AlarmManager;->set" in body
+            # KEEP_ACTIVE does no database work. Sending it after the app is
+            # idle only attempts a prohibited background service start on A15.
+            return """.method private handleResetAlarm()V
+    .registers 1
 
-        edit(tree / media_sync, "handleResetAlarm()V", address_sync_alarm_to_gallery)
+    return-void
+.end method
+"""
+
+        edit(tree / media_sync, "handleResetAlarm()V", omit_local_keepalive)
 
         # Local Gallery uses the OEM fallback (state=0, sync=0, status=1)
         # without invoking the disabled Cloud Gallery provider for every bucket.
