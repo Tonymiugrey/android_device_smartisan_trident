@@ -52,10 +52,6 @@ for patch in "$inputs/frameworks-base/"*.patch; do
     apply_patch frameworks/base "$patch"
 done
 cp "$inputs/frameworks-base/"*.txt frameworks/base/core/res/
-if [[ -n "${SOS_SOONG_BOOTSTRAP_MEMORY_LIMIT:-}" ]]; then
-    apply_patch build/soong \
-        "$tree/device/smartisan/trident/tools/sos-product/soong-bootstrap-memory.patch"
-fi
 
 set +u
 source build/envsetup.sh
