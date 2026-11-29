@@ -644,6 +644,15 @@ public class FileProvider {
 """
         edit(editor, "onCreate(Landroid/os/Bundle;)V",
              lambda body: replace_once(body, create, no_window_title + create))
+        def fit_editor_navigation(body):
+            # Both original handset and extended-display layouts converge here.
+            anchor = "    invoke-virtual {p0}, Landroid/app/Activity;->getApplicationContext()Landroid/content/Context;"
+            assert body.index(anchor) > body.rindex("->setContentView(I)V")
+            call = ("    invoke-static {p0}, Lorg/opensmartisanos/gallery/r2/"
+                    "R2GalleryNavigationInsets;->install(Landroid/app/Activity;)V\n\n")
+            return replace_once(body, anchor, call + anchor)
+
+        edit(editor, "onCreate(Landroid/os/Bundle;)V", fit_editor_navigation)
         # Skip remote catalog initialization and refresh in the offline editor.
         remote_request = """    new-instance v0, Lc/c/b/c/v/f;
 
