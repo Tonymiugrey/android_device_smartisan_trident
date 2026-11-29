@@ -106,10 +106,26 @@ def check_recorder_audio(outer, member, scratch):
     assert '"smartisanos.folder"' in manifest, member
 
 
+def check_lineage_power_overlay(outer, member, scratch):
+    aapt2 = Path(__file__).resolve().parents[5] / "out/host/linux-x86/bin/aapt2"
+    with tempfile.TemporaryDirectory(prefix="power-overlay-", dir=scratch) as folder:
+        apk = Path(folder) / "framework-res-product-overlay.apk"
+        apk.write_bytes(outer.read(member))
+        resources = subprocess.check_output([aapt2, "dump", "resources", apk], text=True)
+    for name, value in (
+        ("bool/config_supportLongPressPowerWhenNonInteractive", "true"),
+        ("integer/config_longPressOnPowerBehavior", "1"),
+    ):
+        assert re.search(rf"(?m)^    resource 0x[0-9a-f]+ {name}\n +\(\) {value}$",
+                         resources), (member, name, value)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target_files", type=Path)
     parser.add_argument("release_inputs", type=Path)
+    parser.add_argument("--product", choices=("sos_trident", "lineage_trident"),
+                        default="sos_trident")
     parser.add_argument("--resolver-framework", type=Path,
                         help="framework-res.apk used to assemble the resolver JAR")
     parser.add_argument("--require-recorder-audio", action="store_true",
@@ -118,7 +134,7 @@ def main():
     with ZipFile(args.target_files) as package:
         names = set(package.namelist())
         properties = package.read("SYSTEM/build.prop").decode().splitlines()
-        assert {"ro.build.flavor=sos_trident-userdebug", "ro.build.product=trident",
+        assert {f"ro.build.flavor={args.product}-userdebug", "ro.build.product=trident",
                 "ro.build.version.sdk=35"} <= set(properties)
         partitions = set(package.read("META/ab_partitions.txt").decode().splitlines())
         assert {"boot", "vbmeta", "system", "vendor"} <= partitions
@@ -138,12 +154,21 @@ def main():
                     for p in ext))
         gallery = installed(*(f"{p}/app/R2FoundationGallery/R2FoundationGallery.apk"
                               for p in product))
+        systemui = installed(*(f"{p}/priv-app/R1FoundationSystemUI/R1FoundationSystemUI.apk"
+                               for p in ext))
+        keyguard = installed(*(f"{p}/priv-app/R1FoundationKeyguard/R1FoundationKeyguard.apk"
+                               for p in ext))
+        wallpapers = installed(*(f"{p}/app/R1FoundationKeyguardWallpapers/R1FoundationKeyguardWallpapers.apk"
+                                 for p in ext))
         recorder = installed(*(f"{p}/app/R2FoundationScreenRecorder/R1DarwinScreenRecorder.apk"
                                 for p in ext))
         library = installed(*(f"{p}/framework/SmartisanR2FoundationFramework.jar" for p in ext))
         resources = "SYSTEM/etc/smartisan-ui/r2-framework-smartisanos-res.apk"
         for name, source, core_only in (
             (gallery, "R2GallerySmartisan.apk", True),
+            (systemui, "systemui/R1FirstMatchedSystemUI.apk", True),
+            (keyguard, "keyguard/R1Keyguard.apk", True),
+            (wallpapers, "keyguard/R1StockKeyguardWallpapers.apk", True),
             (recorder, "recorder/R1DarwinScreenRecorder.apk", True),
             (library, "smartisanos.jar", False),
             (resources, "r2-framework-smartisanos-res.apk", False),
@@ -173,6 +198,13 @@ def main():
         check_dex_classes(package, services, (b"Lcom/android/server/pm/SmartisanShareRecommendations;",))
         scratch = os.environ.get("R1_BUILD_SCRATCH", args.target_files.parent)
         check_resolver_resources(package, framework_res, scratch, args.resolver_framework)
+        verified = [gallery, systemui, keyguard, wallpapers, recorder, library, resources,
+                    framework, services, framework_res]
+        if args.product == "lineage_trident":
+            overlay = installed(*(f"{p}/overlay/framework-res__lineage_trident__auto_generated_rro_product.apk"
+                                  for p in product))
+            check_lineage_power_overlay(package, overlay, scratch)
+            verified.append(overlay)
         if args.require_recorder_audio:
             check_recorder_audio(package, recorder, scratch)
         library_xml = installed(*(f"{p}/etc/permissions/r2-foundation-smartisanos.folder.xml"
@@ -187,11 +219,9 @@ def main():
             "exception[@package='com.smartisanos.screenrecorder']/permission"
         ).attrib == {"name": "android.permission.POST_NOTIFICATIONS", "fixed": "false"}
 
-    print(json.dumps({"product": "sos_trident", "device": "trident",
+    print(json.dumps({"product": args.product, "device": "trident",
                       "ab_partitions": sorted(partitions),
-                      "verified_members": [gallery, recorder, library, resources,
-                                           framework, services, framework_res,
-                                           library_xml, defaults]}, indent=2))
+                      "verified_members": verified + [library_xml, defaults]}, indent=2))
 
 
 if __name__ == "__main__":

@@ -19,7 +19,11 @@ $(eval SOONG_CONFIG_$(strip $1)_$(strip $2) := $(strip $3))
 endef
 
 LOCAL_DIR := $(CANDIDATE)
+ifeq ($(LINEAGE_PRODUCT_FILE),)
 include $(CANDIDATE)/AndroidProducts.mk
+else
+PRODUCT_MAKEFILES := $(LINEAGE_PRODUCT_FILE)
+endif
 $(call import-products,$(PRODUCT_MAKEFILES))
 product := PRODUCTS.$(PRODUCT_MAKEFILES)
 

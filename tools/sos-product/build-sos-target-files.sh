@@ -7,7 +7,11 @@ inputs=$(realpath -e "${1:?staged SOS product artifacts required}")
 work=$(realpath -e "$R1_BUILD_SCRATCH")
 product=device/smartisan/trident-foundation
 board=device/smartisan/trident
-package=target/product/trident/obj/PACKAGING/target_files_intermediates/sos_trident-target_files.zip
+target_product=sos_trident
+if [[ -f "$inputs/trident-lineage-foundation.patch" ]]; then
+    target_product=lineage_trident
+fi
+package="target/product/trident/obj/PACKAGING/target_files_intermediates/${target_product}-target_files.zip"
 prepare_only=
 goal=target-files-package
 overlay="$work/overlay"
@@ -18,7 +22,8 @@ case "${2:-}" in
         overlay=$(realpath -e "${3:?previous overlay directory required}")
         runs=$(realpath -e "$checkout/../build-state/trident/runs")
         [[ "$overlay" == "$runs/"*/scratch/overlay ]]
-        [[ -f "$overlay/out-upper/soong/build.sos_trident.ninja" ]]
+        [[ -f "$overlay/out-upper/soong/build.sos_trident.ninja" ||
+           -f "$overlay/out-upper/soong/build.lineage_trident.ninja" ]]
         if [[ "${4:-}" == --framework-res-only ]]; then
             [[ $# == 4 ]]
             goal=framework-res
@@ -34,6 +39,7 @@ esac
 mkdir -p "$overlay"/{source-base,output-base,source-upper,source-work,out-upper,out-work}
 export SOS_CHECKOUT="$checkout" SOS_INPUTS="$inputs" SOS_OVERLAY="$overlay"
 export SOS_PREPARE_ONLY="$prepare_only" SOS_TARGET_PACKAGE="$package" SOS_BUILD_GOAL="$goal"
+export SOS_TARGET_PRODUCT="$target_product"
 
 unshare --user --map-root-user --mount --propagation private bash -euo pipefail <<'BUILD'
 tree="$SOS_CHECKOUT"
@@ -65,7 +71,12 @@ apply_patch() {
         git -C "$repo" apply "$patch"
     fi
 }
-apply_patch device/smartisan/trident "$inputs/trident-board-sos.patch"
+if [[ "$SOS_TARGET_PRODUCT" == lineage_trident ]]; then
+    unset R1_STOCK_SYSTEMUI R1_ENABLE_DARWIN_SCREEN_RECORDER
+    apply_patch device/smartisan/trident "$inputs/trident-lineage-foundation.patch"
+else
+    apply_patch device/smartisan/trident "$inputs/trident-board-sos.patch"
+fi
 for patch in "$inputs/frameworks-base/"*.patch; do
     apply_patch frameworks/base "$patch"
 done
@@ -75,10 +86,10 @@ done
 
 set +u
 source build/envsetup.sh
-lunch sos_trident-bp1a-userdebug
+lunch "$SOS_TARGET_PRODUCT-bp1a-userdebug"
 device=$(get_build_var TARGET_DEVICE)
 set -u
-[[ "$TARGET_PRODUCT" == sos_trident && "$device" == trident ]]
+[[ "$TARGET_PRODUCT" == "$SOS_TARGET_PRODUCT" && "$device" == trident ]]
 if [[ "$SOS_PREPARE_ONLY" == --prepare-only ]]; then
     exit 0
 fi
@@ -96,4 +107,4 @@ if [[ "$prepare_only" == --prepare-only || "$goal" == framework-res ]]; then
 fi
 source_zip="$overlay/out-upper/$package"
 [[ -s "$source_zip" ]]
-mv "$source_zip" "$R1_BUILD_ARTIFACTS/sos_trident-target_files.zip"
+mv "$source_zip" "$R1_BUILD_ARTIFACTS/${target_product}-target_files.zip"

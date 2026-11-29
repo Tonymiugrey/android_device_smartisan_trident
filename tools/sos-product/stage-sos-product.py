@@ -17,7 +17,9 @@ recipe = Path(__file__).resolve().parent
 checkout = Path.cwd()
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("release_inputs", type=Path, help="directory of pinned APK and JAR inputs")
-release_inputs = parser.parse_args().release_inputs
+parser.add_argument("--lineage", action="store_true", help="inherit the complete LOS phone product")
+args = parser.parse_args()
+release_inputs = args.release_inputs
 artifacts = Path(os.environ["R1_BUILD_ARTIFACTS"])
 output = Path(os.environ["R1_BUILD_OUTPUT"])
 product = artifacts / "device/smartisan/trident-foundation"
@@ -42,6 +44,8 @@ configs = (
     "systemui/Android.bp", "systemui/systemui.mk", "systemui/r1-foundation-systemui-permissions.xml",
     "systemui/overlay/frameworks/base/core/res/res/values/config.xml",
 )
+if args.lineage:
+    configs = (*configs, "lineage-foundation.mk")
 for name in configs:
     destination = product / name
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -63,6 +67,22 @@ board_with_sos = board_reference + "\ninclude device/smartisan/trident-foundatio
 (artifacts / "trident-board-sos.patch").write_text("".join(unified_diff(
     board_reference.splitlines(keepends=True), board_with_sos.splitlines(keepends=True),
     "a/BoardConfig.mk", "b/BoardConfig.mk")))
+
+lineage_graph = []
+if args.lineage:
+    path = "device/smartisan/trident/lineage_trident.mk"
+    original = (checkout / path).read_text()
+    anchor = "# Device identifier. This must come after all inclusions."
+    assert original.count(anchor) == 1
+    include = "device/smartisan/trident-foundation/lineage-foundation.mk"
+    modified = original.replace(anchor, f"$(call inherit-product,{include})\n\n{anchor}")
+    (artifacts / "trident-lineage-foundation.patch").write_text("".join(unified_diff(
+        original.splitlines(keepends=True), modified.splitlines(keepends=True),
+        "a/lineage_trident.mk", "b/lineage_trident.mk")))
+    graph_entry = output / "lineage-product-graph-input.mk"
+    graph_entry.write_text(modified.replace(include, str(product / "lineage-foundation.mk")))
+    lineage_graph = [f"LINEAGE_PRODUCT_FILE={graph_entry}", "R1_STOCK_SYSTEMUI=false",
+                     "R1_ENABLE_DARWIN_SCREEN_RECORDER=false"]
 
 patches = artifacts / "frameworks-base"
 patches.mkdir()
@@ -95,22 +115,26 @@ subprocess.run(["git", "apply", "--check", *patch_series], cwd=baseline, check=T
 
 kati = checkout / "prebuilts/build-tools/linux-x86/bin/ckati"
 graph = subprocess.check_output([kati, "-f", recipe / "check-sos-product.mk",
-                                 f"CANDIDATE={product}", "check"], text=True)
+                                 f"CANDIDATE={product}", *lineage_graph, "check"], text=True)
 (output / "sos-product-graph.txt").write_text(graph)
 values = dict(line.split("=", 1) for line in graph.splitlines()
               if line.startswith(("name=", "device=", "packages=", "overlays=",
                                   "rro_excluded_overlays=", "pin_resource_ids=")))
-assert values["name"] == "sos_trident" and values["device"] == "trident"
+expected_product = "lineage_trident" if args.lineage else "sos_trident"
+assert values["name"] == expected_product and values["device"] == "trident"
 assert values["pin_resource_ids"] == "true"
 packages = set(values["packages"].split())
 selected = ("R1FoundationSystemUI", "R1FoundationKeyguard", "R2FoundationScreenRecorder",
             "R2FoundationGallery", "GallerySmartisan", "SmartisanAmapLocation",
-            "SmartisanWeatherRevived", "SmartisanUiRuntime")
+            "SmartisanWeatherRevived", "SmartisanUiRuntime", "LineageSettingsProvider")
 assert set(selected) <= packages
-assert packages.isdisjoint((*test_modules, "R1FirstMatchedSmartisanSystemUI",
+excluded_probes = () if args.lineage else test_modules
+assert packages.isdisjoint((*excluded_probes, "R1FirstMatchedSmartisanSystemUI",
                             "R1FirstMatchedKeyguardSmartisan", "R2SmartisanLocalGallery",
                             "smartisanos.folder.xml", "SmartisanR2FolderFramework"))
 overlays = set(values["overlays"].split())
+if args.lineage:
+    assert "vendor/lineage/overlay/common" in overlays
 assert {str(product / "systemui/overlay"), str(product / "keyguard/overlay")} <= overlays
 transition = Path("device/smartisan/trident/stock-systemui/first-matched/transition-overlay")
 assert str(transition) in overlays
@@ -130,7 +154,8 @@ report = {
     "total_explicit_packages": len(packages),
     "hardware_product_input": reference,
     "board_config": board,
-    "board_integration_patch": "trident-board-sos.patch",
+    "product_integration_patch": ("trident-lineage-foundation.patch" if args.lineage
+                                  else "trident-board-sos.patch"),
     "product_install_path": "device/smartisan/trident-foundation",
     "frameworks_base_inputs": sorted(path.name for path in patches.iterdir()),
     "release_prebuilts_sha256": prebuilts,
