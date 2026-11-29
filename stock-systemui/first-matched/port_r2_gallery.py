@@ -482,6 +482,7 @@ def prepare_share_uri(source, settings_framework):
     volume_helper = Path("com/smartisan/gallery/util/StockGalleryStorage")
     gesture_helper = Path("com/android/gallery3d/photoeditor/view/StockEditorGestures")
     filter_helper = Path("com/android/gallery3d/photoeditor/view/StockEditorFilters")
+    editor_insets = Path("org/opensmartisanos/gallery/r2/R2GalleryEditorInsets")
     output = Path(os.environ["R1_BUILD_OUTPUT"])
     candidate = output / "share-uri"
     candidate.mkdir()
@@ -517,7 +518,8 @@ public class FileProvider {
     java = Path(__file__).with_name("r2-gallery")
     subprocess.run([JAVA.with_name("javac"), "--release", "11", "-cp", sdk, "-d", classes,
                     java / "StockPhotoEditorShare.java", java / "StockGalleryStorage.java",
-                    java / "StockEditorGestures.java", java / "StockEditorFilters.java", stub],
+                    java / "StockEditorGestures.java", java / "StockEditorFilters.java",
+                    java / "R2GalleryEditorInsets.java", stub],
                    check=True)
     dex = work / "dex"
     dex.mkdir()
@@ -526,13 +528,16 @@ public class FileProvider {
                     classes / helper.with_suffix(".class"),
                     classes / volume_helper.with_suffix(".class"),
                     classes / gesture_helper.with_suffix(".class"),
-                    classes / filter_helper.with_suffix(".class")], check=True)
+                    classes / filter_helper.with_suffix(".class"),
+                    classes / editor_insets.with_suffix(".class")], check=True)
     imported = work / "smali"
     disassemble(dex / "classes.dex", imported)
     assert {p.relative_to(imported) for p in imported.rglob("*.smali")} == {
         helper.with_suffix(".smali"), volume_helper.with_suffix(".smali"),
         gesture_helper.with_suffix(".smali"),
         filter_helper.with_suffix(".smali"),
+        editor_insets.with_suffix(".smali"),
+        editor_insets.with_name(editor_insets.name + "$$ExternalSyntheticLambda0.smali"),
     }
 
     # Gallery calls these stock getters for settings keys and calendar defaults.
@@ -644,15 +649,30 @@ public class FileProvider {
 """
         edit(editor, "onCreate(Landroid/os/Bundle;)V",
              lambda body: replace_once(body, create, no_window_title + create))
+        insets = f"L{editor_insets.as_posix()};"
+
         def fit_editor_navigation(body):
-            # Both original handset and extended-display layouts converge here.
             anchor = "    invoke-virtual {p0}, Landroid/app/Activity;->getApplicationContext()Landroid/content/Context;"
             assert body.index(anchor) > body.rindex("->setContentView(I)V")
-            call = ("    invoke-static {p0}, Lorg/opensmartisanos/gallery/r2/"
-                    "R2GalleryNavigationInsets;->install(Landroid/app/Activity;)V\n\n")
+            call = f"    invoke-static {{p0}}, {insets}->install(Landroid/app/Activity;)V\n\n"
             return replace_once(body, anchor, call + anchor)
 
         edit(editor, "onCreate(Landroid/os/Bundle;)V", fit_editor_navigation)
+        for method, argument in (("initializeViews()V", "v0"),
+                                 ("onConfigurationChanged(Landroid/content/res/Configuration;)V", "p1")):
+            old = (f"    invoke-static {{p0, {argument}}}, Lc/c/b/e/b;"
+                   "->a(Landroid/content/Context;Landroid/view/View;)V\n\n")
+            edit(editor, method, lambda body: replace_once(body, old, ""))
+        navigation_slot = "com/android/gallery3d/photoeditor/view/NavigationBar.smali"
+        edit(tree / navigation_slot, "getNavigationHeight()I", lambda body: f""".method public getNavigationHeight()I
+    .registers 2
+
+    invoke-static {{p0}}, {insets}->navigationHeight(Landroid/view/View;)I
+
+    move-result v0
+
+    return v0
+.end method""")
         # Skip remote catalog initialization and refresh in the offline editor.
         remote_request = """    new-instance v0, Lc/c/b/c/v/f;
 
@@ -863,6 +883,7 @@ public class FileProvider {
     editor = work / "editor"
     editor.mkdir()
     changed = {owner, "c/c/b/e/a.smali", "b/a/a/a/k.smali", "com/android/gallery3d/app/GalleryAppImpl.smali",
+               "com/android/gallery3d/photoeditor/view/NavigationBar.smali",
                "com/android/gallery3d/photoeditor/view/CommonGestureRecognizer.smali",
                "com/android/gallery3d/photoeditor/view/FilterMenuView.smali",
                "com/android/gallery3d/photoeditor/view/FilterMenuView$b.smali",
