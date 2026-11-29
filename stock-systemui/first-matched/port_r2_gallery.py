@@ -18,6 +18,7 @@ MANIFEST_BASE_SHA256 = "be8d8939989a7998a739e67b690480a7bf229900314e88fcda430b39
 PLATFORM_BASE_SHA256 = "7e09b9992b57df9606a2a0076a7b74d96aad52d4ce4334cd8c53ef1b788ad11a"
 LOCAL_ENTRY_SHA256 = "e309147f68663f863c8a004ff7741ba2a9b69052434e15f76d8e6cba93aa9fbe"
 SYSTEM_LIBRARY_BASE_SHA256 = "1b764eb3a5cea2bc035caa60b7a55bd87df3d9f46836d151e2a6938ac1809166"
+SHARE_URI_BASE_SHA256 = "c1f2ce992c0729a74d0bd36b6c4b7201538dec4f102cfe6247f47102ce5dd594"
 STOCK_SHA256 = "cd03d21585bc3f5bf7a72709c4826f5b59988036669ff82327d9e3826710ced8"
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))", re.I)
 FOLDER_LIBRARY = "smartisanos.folder"
@@ -97,6 +98,24 @@ def use_folder_system_library(root):
     library.attribute.add(namespace_uri=ANDROID, name="name", resource_id=0x01010003,
                           value=FOLDER_LIBRARY)
     set_boolean(library, "required", 0x0101028e, True)
+
+
+def declare_share_targets(root):
+    assert not any(n.element.name == "queries" for n in root.child)
+    queries = root.child.add().element
+    queries.name = "queries"
+    for action in ("android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"):
+        for mime in ("image/*", "video/*"):
+            intent = queries.child.add().element
+            intent.name = "intent"
+            entry = intent.child.add().element
+            entry.name = "action"
+            entry.attribute.add(namespace_uri=ANDROID, name="name", resource_id=0x01010003,
+                                value=action)
+            data = intent.child.add().element
+            data.name = "data"
+            data.attribute.add(namespace_uri=ANDROID, name="mimeType", resource_id=0x01010026,
+                               value=mime)
 
 
 def prepare_manifest(source, expected=STOCK_SHA256, transform=edit_manifest,
@@ -219,6 +238,7 @@ def main():
     mode.add_argument("--local-entry", action="store_true")
     mode.add_argument("--system-library", action="store_true")
     mode.add_argument("--window-compat", action="store_true")
+    mode.add_argument("--share-uri", action="store_true")
     args = parser.parse_args()
     if args.navigation:
         prepare_navigation(args.source)
@@ -229,6 +249,8 @@ def main():
                          "R2GallerySmartisan.apk")
     elif args.window_compat:
         prepare_window_compat(args.source)
+    elif args.share_uri:
+        prepare_share_uri(args.source)
     else:
         prepare_manifest(args.source)
 
@@ -292,6 +314,75 @@ def prepare_window_compat(source):
 
     prepare(source, SYSTEM_LIBRARY_BASE_SHA256, patch, {owner + ".smali"}, candidate, output,
             dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
+
+
+def prepare_share_uri(source):
+    sys.dont_write_bytecode = True
+    from port_shortcuts_location import JAVA, disassemble, edit, prepare, replace_once
+
+    owner = "com/android/gallery3d/photoeditor/PhotoEditor2.smali"
+    helper = Path("com/android/gallery3d/photoeditor/StockPhotoEditorShare")
+    output = Path(os.environ["R1_BUILD_OUTPUT"])
+    candidate = output / "share-uri"
+    candidate.mkdir()
+    work = Path(os.environ["R1_BUILD_SCRATCH"]) / "gallery-share-uri"
+    work.mkdir()
+    manifest_base = work / source.name
+    prepare_manifest(source, SHARE_URI_BASE_SHA256, declare_share_targets, manifest_base)
+    with manifest_base.open("rb") as stream:
+        manifest_digest = file_digest(stream, "sha256").hexdigest()
+    sdk = Path("prebuilts/sdk/35/public/android.jar")
+    stub = work / "FileProvider.java"
+    stub.write_text("""package androidx.core.content;
+
+import android.content.Context;
+import android.net.Uri;
+import java.io.File;
+
+public class FileProvider {
+    public static native Uri getUriForFile(Context context, String authority, File file);
+}
+""")
+    classes = work / "classes"
+    classes.mkdir()
+    java = Path(__file__).with_name("r2-gallery") / "StockPhotoEditorShare.java"
+    subprocess.run([JAVA.with_name("javac"), "--release", "11", "-cp", sdk, "-d", classes,
+                    java, stub], check=True)
+    dex = work / "dex"
+    dex.mkdir()
+    subprocess.run(["out/host/linux-x86/bin/d8", "--lib", sdk,
+                    "--classpath", classes, "--min-api", "30", "--output", dex,
+                    classes / helper.with_suffix(".class")], check=True)
+    imported = work / "smali"
+    disassemble(dex / "classes.dex", imported)
+    class_file = helper.with_suffix(".smali")
+    assert {p.relative_to(imported) for p in imported.rglob("*.smali")} == {class_file}
+
+    def patch(tree):
+        old = """    const-string v1, "android.intent.extra.STREAM"
+
+    .line 5
+    invoke-virtual {v0, v1, p1}, Landroid/content/Intent;->putExtra(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;"""
+        new = f"""    invoke-static {{p0, v0, p1}}, L{helper};->attach(Landroid/content/Context;Landroid/content/Intent;Landroid/net/Uri;)Z
+
+    move-result v1
+
+    if-nez v1, :share_uri_ready
+
+    return-void
+
+    :share_uri_ready"""
+        edit(tree / owner, "c(Landroid/net/Uri;)V", lambda body: replace_once(body, old, new))
+
+    prepare(manifest_base, manifest_digest, patch, {owner}, candidate, output,
+            smali_digest=canonical_smali_digest)
+    # The first stock DEX already uses every field index. Keep the helper in its
+    # own DEX, loaded by the same app class loader, without relocating stock classes.
+    with ZipFile(candidate / source.name, "a") as apk:
+        assert {name for name in apk.namelist() if re.fullmatch(r"classes\d*\.dex", name)} == {
+            "classes.dex", "classes2.dex",
+        }
+        apk.writestr("classes3.dex", (dex / "classes.dex").read_bytes())
 
 
 if __name__ == "__main__":
