@@ -28,6 +28,7 @@ SETTINGS = PACKAGE.replace(".", "/") + "/phone/ui/ScreenRecorderSettings"
 SETTINGS_ENTRY = Path(PACKAGE.replace(".", "/") + "/extscreen/ExtFloatingViewManager.smali")
 SETTINGS_HANDLER = SETTINGS_ENTRY.with_name("ExtFloatingViewManager$1.smali")
 TITLE_WINDOW = SETTINGS_ENTRY.parent / "ui/ExtTitleWindow.smali"
+SOUND_SETTINGS = Path(PACKAGE.replace(".", "/") + "/SettingConstant.smali")
 BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
 BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
                 "DarwinAudioRecording", "DarwinRecorderResources"}
@@ -74,6 +75,10 @@ def update_manifest(root, stock_manifest):
 
 def adapt_settings(tree):
     settings = tree / (SETTINGS + ".smali")
+    # R2 MediaRecorder.getAudioSourceMax() returns 11; stock loopback is max + 1.
+    edit(tree / SOUND_SETTINGS, "<clinit>()V", lambda code: replace_once(code,
+         "    sget v0, Lcom/smartisanos/screencastsdk/screencast/ScreenCast;->AUDIO_SRC_LOOPBACK:I",
+         "    const/16 v0, 0xc"))
 
     def on_create(code):
         flag = """    const-string v0, "feature_audioo_internal_recording"
@@ -87,10 +92,13 @@ def adapt_settings(tree):
                     "registerReceiver(Landroid/content/BroadcastReceiver;"
                     "Landroid/content/IntentFilter;)Landroid/content/Intent;")
         assert code.count(register) == 2
-        return code.replace(register,
+        code = code.replace(register,
             f"    const/4 v1, 0x4\n\n    invoke-virtual {{p0, v0, p1, v1}}, L{SETTINGS};->"
             "registerReceiver(Landroid/content/BroadcastReceiver;"
             "Landroid/content/IntentFilter;I)Landroid/content/Intent;")
+        content = f"    invoke-virtual {{p0, v0}}, L{SETTINGS};->setContentView(I)V"
+        return replace_once(code, content, content + f"\n\n"
+            f"    invoke-static {{p0}}, L{BRIDGE}/DarwinRecorderResources;->insetStockSettings(Landroid/app/Activity;)V")
 
     def existing_permission(code):
         old = "    if-ne v0, v1, :cond_1d"
@@ -251,7 +259,7 @@ def replace_bridge(apk, work, destination):
         assert {p for p in original.keys() - existing_bridge
                 if original[p] != actual[p]} == {
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
-            Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, TITLE_WINDOW,
+            Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, SOUND_SETTINGS, TITLE_WINDOW,
         } | STOCK_ACTIVITIES.keys()
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:

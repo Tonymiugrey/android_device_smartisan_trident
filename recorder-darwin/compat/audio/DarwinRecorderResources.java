@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.smartisanos.screenrecorder.a15;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.Resources;
+import android.graphics.Insets;
+import android.view.View;
+import android.view.WindowInsets;
 
 import org.opensmartisanos.gallery.r2.StockGalleryResources;
 
@@ -19,5 +23,16 @@ public final class DarwinRecorderResources {
             // The platform has not attached the recorder's stock resources yet.
         }
         StockGalleryResources.install(context);
+    }
+
+    public static void insetStockSettings(Activity activity) {
+        View content = activity.requireViewById(android.R.id.content);
+        content.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+            return windowInsets;
+        });
+        content.requestApplyInsets();
     }
 }
