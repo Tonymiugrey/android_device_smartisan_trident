@@ -634,6 +634,16 @@ public class FileProvider {
 
     def patch(tree):
         editor = tree / owner
+        # The stock editor provides its own title_bar_id with cancel and done.
+        # A15 can still install a platform ActionBar for the EDIT alias.
+        create = "    invoke-super {p0, p1}, Lcom/smartisan/gallery/tool/app/SmartisanActivity;->onCreate(Landroid/os/Bundle;)V"
+        no_window_title = """    const/4 v0, 0x1
+
+    invoke-virtual {p0, v0}, Landroid/app/Activity;->requestWindowFeature(I)Z
+
+"""
+        edit(editor, "onCreate(Landroid/os/Bundle;)V",
+             lambda body: replace_once(body, create, no_window_title + create))
         # Skip remote catalog initialization and refresh in the offline editor.
         remote_request = """    new-instance v0, Lc/c/b/c/v/f;
 
