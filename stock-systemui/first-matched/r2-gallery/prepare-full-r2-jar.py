@@ -893,6 +893,42 @@ if args.menu_display_mode:
             edit(tree / path, signature, lambda method: replace_once(method, old, new))
         expected_changes[path] = canonical_smali_digest(tree / path)
 
+    popup = Path("smartisanos/tablet/widget/SmartisanPopupWindowBase.smali")
+    stock_anchor_location = """    invoke-static {}, Lsmartisanos/api/ViewSmt;->getInstance()Lsmartisanos/api/ViewSmt;
+
+    move-result-object v4
+
+    invoke-virtual {v4, p3}, Lsmartisanos/api/ViewSmt;->getRealLocationOnScreen(Landroid/view/View;)[I
+
+    move-result-object v4"""
+    # A15 already returns the position in display coordinates. The R2 desktop
+    # adjustment compensated for its own app frame, which A15 doesn't use.
+    anchor_location = """    new-array v4, v1, [I
+
+    invoke-virtual {p3, v4}, Landroid/view/View;->getLocationOnScreen([I)V"""
+    edit(tree / popup, "adjustArrowPosition(Landroid/widget/PopupWindow;"
+         "Landroid/view/View;Landroid/view/View;)V",
+         lambda method: replace_once(method, stock_anchor_location, anchor_location))
+    edit(tree / popup, "show(II)V", lambda method: replace_once(method, old, new))
+    stock_desktop_popup = """    invoke-static {}, Lsmartisanos/api/PopupWindowSmt;->getInstance()Lsmartisanos/api/PopupWindowSmt;
+
+    move-result-object v3
+
+    const/4 v4, 0x1
+
+    invoke-virtual {v3, v2, v4}, Lsmartisanos/api/PopupWindowSmt;->setSmtExtDisplay(Landroid/widget/PopupWindow;Z)V
+
+    .line 75
+    invoke-static {}, Lsmartisanos/api/PopupWindowSmt;->getInstance()Lsmartisanos/api/PopupWindowSmt;
+
+    move-result-object v3
+
+    invoke-virtual {v3, v2, v4}, Lsmartisanos/api/PopupWindowSmt;->setSmtDynamicOffset(Landroid/widget/PopupWindow;Z)V"""
+    # A15 showAsDropDown tracks its anchor's display, scroll and layout.
+    edit(tree / popup, "createPopupWindow(Landroid/view/View;)Landroid/widget/PopupWindow;",
+         lambda method: replace_once(method, stock_desktop_popup, "    const/4 v4, 0x1"))
+    expected_changes[popup] = canonical_smali_digest(tree / popup)
+
 assembled = work / "classes.dex"
 subprocess.run([JAVA, "-jar", SMALI / "smali.jar", "a", "-a", "30",
                 "-j", "3", tree, "-o", assembled], check=True)
