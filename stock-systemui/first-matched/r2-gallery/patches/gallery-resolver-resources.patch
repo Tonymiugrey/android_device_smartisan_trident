@@ -1,0 +1,59 @@
+--- /dev/null
++++ b/core/res/res/values/r2_gallery_resolver.xml
+@@ -0,0 +1,24 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_choose_activity">Choose an Action</string>
++    <string name="r2_gallery_resolver_no_applications">No apps can perform this action.</string>
++
++    <style name="Theme.SosGalleryResolverPanel" parent="@style/Theme">
++        <item name="windowBackground">@color/transparent</item>
++        <item name="windowFrame">@null</item>
++        <item name="windowNoTitle">true</item>
++        <item name="windowIsFloating">true</item>
++        <item name="windowIsTranslucent">true</item>
++        <item name="windowContentOverlay">@null</item>
++        <item name="windowAnimationStyle">@null</item>
++        <item name="backgroundDimEnabled">false</item>
++        <item name="colorBackgroundCacheHint">@null</item>
++    </style>
++
++    <style name="Theme.SosGalleryResolver" parent="@style/Theme.SosGalleryResolverPanel">
++        <item name="backgroundDimAmount">0.6</item>
++        <item name="windowAnimationStyle">@style/Animation.InputMethod</item>
++        <item name="backgroundDimEnabled">true</item>
++        <item name="windowCloseOnTouchOutside">true</item>
++    </style>
++</resources>
+--- /dev/null
++++ b/core/res/res/values-ja/r2_gallery_resolver.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_choose_activity">共有先</string>
++    <string name="r2_gallery_resolver_no_applications">この操作を実行できるアプリはありません。</string>
++</resources>
+--- /dev/null
++++ b/core/res/res/values-ko/r2_gallery_resolver.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_choose_activity">공유</string>
++    <string name="r2_gallery_resolver_no_applications">작업을 수행할 수 있는 앱이 없습니다.</string>
++</resources>
+--- /dev/null
++++ b/core/res/res/values-zh-rCN/r2_gallery_resolver.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_choose_activity">选择操作</string>
++    <string name="r2_gallery_resolver_no_applications">没有应用可执行此操作</string>
++</resources>
+--- /dev/null
++++ b/core/res/res/values-zh-rTW/r2_gallery_resolver.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_choose_activity">選擇分享方式</string>
++    <string name="r2_gallery_resolver_no_applications">沒有應用程式可執行這項操作</string>
++</resources>

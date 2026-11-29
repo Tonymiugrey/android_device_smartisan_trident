@@ -67,8 +67,10 @@ board_with_sos = board_reference + "\ninclude device/smartisan/trident-foundatio
 patches = artifacts / "frameworks-base"
 patches.mkdir()
 base = checkout / "frameworks/base"
+gallery_patches = recipe.parent.parent / "stock-systemui/first-matched/r2-gallery/patches"
 for source in (recipe / "tnt-platform-context.patch",
                recipe / "gallery-text-size.patch",
+               gallery_patches / "gallery-resolver-resources.patch",
                recipe / "recorder/recorder-overlay-appop.patch",
                recipe / "systemui/r1-framework-resource-id-flag.patch",
                base / "core/res/r1-74ea-power-stable-ids-f30398f9c695.txt"):
