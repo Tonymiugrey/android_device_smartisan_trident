@@ -1,0 +1,164 @@
+--- a/com/smartisanos/screenrecorder/ScreenRecorderService.smali
++++ b/com/smartisanos/screenrecorder/ScreenRecorderService.smali
+@@ -460,7 +460,9 @@
+ 
+     const/4 v3, 0x0
+ 
+-    invoke-static {v2, v3, p3, v3, v1}, Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;ILandroid/os/Bundle;)Landroid/app/PendingIntent;
++    const v4, 0x04000000
++
++    invoke-static {v2, v3, p3, v4, v1}, Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;ILandroid/os/Bundle;)Landroid/app/PendingIntent;
+ 
+     move-result-object v1
+ 
+--- a/com/smartisanos/screenrecorder/a15/DarwinR2SavedNotice.smali
++++ b/com/smartisanos/screenrecorder/a15/DarwinR2SavedNotice.smali
+@@ -13,100 +13,48 @@
+     return-void
+ .end method
+ 
+-.method public static post(Landroid/content/Context;)V
+-    .registers 6
++.method public static post(Landroid/content/Context;Landroid/net/Uri;)V
++    .locals 9
+ 
+-    .line 12
++    if-eqz p1, :done
++
+     const-class v0, Landroid/app/NotificationManager;
++    invoke-virtual {p0, v0}, Landroid/content/Context;->getSystemService(Ljava/lang/Class;)Ljava/lang/Object;
++    move-result-object v0
++    check-cast v0, Landroid/app/NotificationManager;
++    if-eqz v0, :done
++    invoke-virtual {v0}, Landroid/app/NotificationManager;->areNotificationsEnabled()Z
++    move-result v1
++    if-eqz v1, :done
+ 
+-    invoke-virtual {p0, v0}, Landroid/content/Context;->getSystemService(Ljava/lang/Class;)Ljava/lang/Object;
++    new-instance v6, Landroid/content/Intent;
++    const-string v1, "android.intent.action.VIEW"
++    invoke-direct {v6, v1}, Landroid/content/Intent;-><init>(Ljava/lang/String;)V
++    const-string v1, "video/mp4"
++    invoke-virtual {v6, p1, v1}, Landroid/content/Intent;->setDataAndType(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;
++    const-string v1, "com.android.gallery3d"
++    const-string v2, "com.android.gallery3d.app.Gallery"
++    invoke-virtual {v6, v1, v2}, Landroid/content/Intent;->setClassName(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
++    const v1, 0x10000001
++    invoke-virtual {v6, v1}, Landroid/content/Intent;->setFlags(I)Landroid/content/Intent;
+ 
+-    move-result-object v0
++    const/4 v7, 0x0
++    const v8, 0x04000000
++    invoke-static {p0, v7, v6, v8}, Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;
++    move-result-object v6
+ 
+-    check-cast v0, Landroid/app/NotificationManager;
++    new-instance v0, Lcom/smartisanos/screenrecorder/NotificationUtils;
++    invoke-direct {v0, p0}, Lcom/smartisanos/screenrecorder/NotificationUtils;-><init>(Landroid/content/Context;)V
++    const v1, 0x7f0b0042
++    invoke-virtual {p0, v1}, Landroid/content/Context;->getString(I)Ljava/lang/String;
++    move-result-object v2
++    const v3, 0x7f0b0041
++    invoke-virtual {p0, v3}, Landroid/content/Context;->getString(I)Ljava/lang/String;
++    move-result-object v3
++    const v4, 0x7f0700d1
++    const v5, 0x7f0700d2
++    invoke-virtual/range {v0 .. v6}, Lcom/smartisanos/screenrecorder/NotificationUtils;->sendNotification(ILjava/lang/String;Ljava/lang/String;IILandroid/app/PendingIntent;)V
+ 
+-    .line 13
+-    if-eqz v0, :cond_52
+-
+-    invoke-virtual {v0}, Landroid/app/NotificationManager;->areNotificationsEnabled()Z
+-
+-    move-result v1
+-
+-    if-nez v1, :cond_11
+-
+-    goto :goto_52
+-
+-    .line 15
+-    :cond_11
+-    new-instance v1, Landroid/app/NotificationChannel;
+-
+-    const v2, 0x7f0b0027
+-
+-    invoke-virtual {p0, v2}, Landroid/content/Context;->getText(I)Ljava/lang/CharSequence;
+-
+-    move-result-object v2
+-
+-    const/4 v3, 0x2
+-
+-    const-string v4, "screenrecorder_channel_id"
+-
+-    invoke-direct {v1, v4, v2, v3}, Landroid/app/NotificationChannel;-><init>(Ljava/lang/String;Ljava/lang/CharSequence;I)V
+-
+-    invoke-virtual {v0, v1}, Landroid/app/NotificationManager;->createNotificationChannel(Landroid/app/NotificationChannel;)V
+-
+-    .line 17
+-    new-instance v1, Landroid/app/Notification$Builder;
+-
+-    invoke-direct {v1, p0, v4}, Landroid/app/Notification$Builder;-><init>(Landroid/content/Context;Ljava/lang/String;)V
+-
+-    .line 18
+-    const v2, 0x7f0700d1
+-
+-    invoke-virtual {v1, v2}, Landroid/app/Notification$Builder;->setSmallIcon(I)Landroid/app/Notification$Builder;
+-
+-    move-result-object v1
+-
+-    .line 19
+-    const v2, 0x7f0b0042
+-
+-    invoke-virtual {p0, v2}, Landroid/content/Context;->getText(I)Ljava/lang/CharSequence;
+-
+-    move-result-object v3
+-
+-    invoke-virtual {v1, v3}, Landroid/app/Notification$Builder;->setContentTitle(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;
+-
+-    move-result-object v1
+-
+-    .line 20
+-    const v3, 0x7f0b0041
+-
+-    invoke-virtual {p0, v3}, Landroid/content/Context;->getText(I)Ljava/lang/CharSequence;
+-
+-    move-result-object p0
+-
+-    invoke-virtual {v1, p0}, Landroid/app/Notification$Builder;->setContentText(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;
+-
+-    move-result-object p0
+-
+-    .line 21
+-    const/4 v1, 0x1
+-
+-    invoke-virtual {p0, v1}, Landroid/app/Notification$Builder;->setAutoCancel(Z)Landroid/app/Notification$Builder;
+-
+-    move-result-object p0
+-
+-    invoke-virtual {p0}, Landroid/app/Notification$Builder;->build()Landroid/app/Notification;
+-
+-    move-result-object p0
+-
+-    .line 22
+-    invoke-virtual {v0, v2, p0}, Landroid/app/NotificationManager;->notify(ILandroid/app/Notification;)V
+-
+-    .line 23
+-    return-void
+-
+-    .line 13
+-    :cond_52
+-    :goto_52
++    :done
+     return-void
+ .end method
+--- a/com/smartisanos/screenrecorder/extscreen/ExtFloatingViewManager.smali
++++ b/com/smartisanos/screenrecorder/extscreen/ExtFloatingViewManager.smali
+@@ -3128,7 +3128,7 @@
+ 
+     iget-object v0, p0, Lcom/smartisanos/screenrecorder/extscreen/ExtFloatingViewManager;->mContext:Landroid/content/Context;
+ 
+-    invoke-static {v0}, Lcom/smartisanos/screenrecorder/a15/DarwinR2SavedNotice;->post(Landroid/content/Context;)V
++    invoke-static {v0, p1}, Lcom/smartisanos/screenrecorder/a15/DarwinR2SavedNotice;->post(Landroid/content/Context;Landroid/net/Uri;)V
+ 
+     :cond_7
+     return-void

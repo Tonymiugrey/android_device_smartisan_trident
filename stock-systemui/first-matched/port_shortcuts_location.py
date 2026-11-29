@@ -1525,6 +1525,11 @@ def keyguard_toast_window(tree):
 
 
 RECORDER_CONSENT = "com/smartisanos/screenrecorder/a15/DarwinConsentActivity"
+RECORDER_SAVED_NOTICE_FILES = {
+    "com/smartisanos/screenrecorder/ScreenRecorderService.smali",
+    "com/smartisanos/screenrecorder/a15/DarwinR2SavedNotice.smali",
+    "com/smartisanos/screenrecorder/extscreen/ExtFloatingViewManager.smali",
+}
 
 
 def recorder_consent_identity(tree):
@@ -1543,6 +1548,12 @@ def recorder_consent_identity(tree):
     invoke-virtual {{p0, p1, v0, v1}}, {owner}->startActivityForResult(Landroid/content/Intent;ILandroid/os/Bundle;)V""")
 
     edit(tree / f"{RECORDER_CONSENT}.smali", "onCreate(Landroid/os/Bundle;)V", share_identity)
+
+
+def recorder_saved_notice(tree):
+    patch = DEVICE / "recorder-darwin/compat/patches/r2-a15-saved-notification.patch"
+    subprocess.run(["git", "apply", "--whitespace=nowarn", patch.resolve()],
+                   cwd=tree, check=True)
 
 
 def systemui_toast_shade_recents(tree):
@@ -1824,6 +1835,8 @@ if __name__ == "__main__":
     scope.add_argument("--recorder-consent-identity", type=Path, nargs="?", metavar="BASE_APK",
                        const=DEVICE / "recorder-darwin/R1DarwinScreenRecorder.apk",
                        help="explicitly share caller identity with the system capture consent activity")
+    scope.add_argument("--recorder-saved-notification", type=Path, metavar="BASE_APK",
+                       help="open the captured video from the original saved notification")
     scope.add_argument("--keyguard-emergency-resources", action="store_true",
                        help="use current framework emergency-call and SIM configuration symbols")
     scope.add_argument("--keyguard-emergency-label", action="store_true",
@@ -1982,6 +1995,10 @@ if __name__ == "__main__":
         prepare(args.recorder_consent_identity,
                 "fad37bb998c5ff22d010dbba15ec8ac8817e674e7ad66ba4336298ee6e43b760",
                 recorder_consent_identity, {f"{RECORDER_CONSENT}.smali"}, artifacts, output)
+    elif args.recorder_saved_notification:
+        prepare(args.recorder_saved_notification,
+                "8743754ee00489b05368a7455e2371aea5cfb52c19758052746d1387305fa7ba",
+                recorder_saved_notice, RECORDER_SAVED_NOTICE_FILES, artifacts, output)
     elif args.keyguard_status_bar_mode:
         prepare(DEVICE / "stock-systemui/first-matched/KeyguardSmartisan-Matched.apk",
                 "512563bc679d9613db79e203cf4debde8e14a5ba22b0746fa02b495b8ace59d8",
