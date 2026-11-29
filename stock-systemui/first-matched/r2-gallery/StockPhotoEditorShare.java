@@ -14,9 +14,11 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.Collections;
+import java.util.List;
 
 /** Grants the selected share target read access through Gallery's stock FileProvider. */
-final class StockPhotoEditorShare {
+public final class StockPhotoEditorShare {
     private static final String AUTHORITY = "com.android.gallery3d.files";
 
     private StockPhotoEditorShare() {}
@@ -34,6 +36,30 @@ final class StockPhotoEditorShare {
             intent.setClipData(ClipData.newRawUri(null, shared));
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
+        return true;
+    }
+
+    @SuppressWarnings("deprecation")
+    public static boolean attachMedia(Intent intent) {
+        List<Uri> items = Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())
+                ? intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                : Collections.singletonList(intent.getParcelableExtra(Intent.EXTRA_STREAM));
+        if (items == null || items.isEmpty()) {
+            return false;
+        }
+        ClipData data = null;
+        for (Uri uri : items) {
+            if (uri == null || !"content".equals(uri.getScheme())) {
+                return false;
+            }
+            if (data == null) {
+                data = ClipData.newRawUri(null, uri);
+            } else {
+                data.addItem(new ClipData.Item(uri));
+            }
+        }
+        intent.setClipData(data);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         return true;
     }
 

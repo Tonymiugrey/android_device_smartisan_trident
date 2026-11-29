@@ -935,18 +935,32 @@ public class FileProvider {
 
         edit(tree / nfc_wrapper, "destroy()V", retire_beam_callback)
 
+        def use_media_content_uri(body):
+            keep = body.index("    invoke-virtual {p0, p1}, Lcom/smartisan/gallery/data/DataManager;->getContentUri")
+            assert "Landroid/net/Uri;->fromFile" in body[:keep]
+            return body[:body.index("    .line 1\n")] + body[keep:]
+
+        edit(tree / photo_sharing,
+             "getMediaItemUri(Lcom/smartisan/gallery/data/DataManager;Lcom/smartisan/gallery/data/Path;)Landroid/net/Uri;",
+             use_media_content_uri)
+
         def open_stock_sharing_dialog(body):
             old_flags = "    invoke-virtual {p1, v0}, Landroid/content/Intent;->setFlags(I)Landroid/content/Intent;"
-            body = replace_once(body, old_flags, """    invoke-virtual {p1, v0}, Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;
-    const/4 v0, 0x1
-    invoke-virtual {p1, v0}, Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;""")
+            body = replace_once(body, old_flags,
+                                old_flags.replace("->setFlags(", "->addFlags("))
             start = body.index("    invoke-static {p1, v1}, Landroid/content/Intent;->createChooser")
             end = body.index("    :try_end_3e\n", start)
             assert "->startActivity(Landroid/content/Intent;)V" in body[start:end]
-            return body[:start] + """    check-cast p0, Landroid/app/Activity;
+            return body[:start] + f"""    invoke-static {{p1}}, L{helper};->attachMedia(Landroid/content/Intent;)Z
+    move-result v1
+    if-nez v1, :open_stock_resolver
+    return v1
+
+    :open_stock_resolver
+    check-cast p0, Landroid/app/Activity;
     new-instance v1, Lsmartisanos/app/ResolverDialog;
-    invoke-direct {v1, p0, p1}, Lsmartisanos/app/ResolverDialog;-><init>(Landroid/content/Context;Landroid/content/Intent;)V
-    invoke-virtual {v1}, Lsmartisanos/app/ResolverDialog;->show()V
+    invoke-direct {{v1, p0, p1}}, Lsmartisanos/app/ResolverDialog;-><init>(Landroid/content/Context;Landroid/content/Intent;)V
+    invoke-virtual {{v1}}, Lsmartisanos/app/ResolverDialog;->show()V
 """ + body[end:]
 
         edit(tree / photo_sharing,
