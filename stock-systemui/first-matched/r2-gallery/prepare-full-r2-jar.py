@@ -220,7 +220,9 @@ if args.resolver_widgets:
     framework_dex = f"{args.menu_title_framework}/classes4.dex"
     widget_roots = (
         "Lsmartisanos/view/PagerAdapter", "Lsmartisanos/view/ViewPager",
-        "Lsmartisanos/app/IndicatorView",
+        "Lsmartisanos/app/IndicatorView", "Lsmartisanos/app/DragGridView",
+        "Lsmartisanos/app/BaseResolverDialog", "Lsmartisanos/app/ResolverDialog$ViewHolder",
+        "Lsmartisanos/app/share/ShareItem", "Lsmartisanos/util/DeviceType",
     )
     available = subprocess.check_output(
         [JAVA, "-jar", SMALI / "baksmali.jar", "list", "classes", framework_dex],
@@ -228,7 +230,7 @@ if args.resolver_widgets:
     ).splitlines()
     wanted = [name for name in available if any(
         name == root + ";" or name.startswith(root + "$") for root in widget_roots)]
-    assert len(wanted) == 21
+    assert len(wanted) == 32
     widgets = work / "resolver-widgets"
     found = disassemble(framework_dex, widgets, wanted)
     assert set(found) == {Path(name[1:-1] + ".smali") for name in wanted}
@@ -274,6 +276,27 @@ if args.resolver_widgets:
         "Landroid/content/res/TypedArray;->getDimension")
     (tree / indicator).write_text(code)
     added[indicator] = canonical_smali_digest(tree / indicator)
+
+    # The stock grid and its cell holder consume these same XML layouts in package 0x02.
+    for name, resources in {
+        "DragGridView": {
+            "0x1020340": ("0x20800cb", 2),  # id/icon_image
+            "0x105035d": ("0x2070207", 1),  # dimen/view_pager_margin_left
+            "0x105035e": ("0x2070208", 1),  # dimen/view_pager_margin_top
+        },
+        "ResolverDialog$ViewHolder": {
+            "0x1020340": ("0x20800cb", 1),  # id/icon_image
+            "0x1020343": ("0x20800cc", 1),  # id/icon_text
+        },
+    }.items():
+        relative = Path("smartisanos/app") / (name + ".smali")
+        target = tree / relative
+        code = target.read_text()
+        for old, (new, uses) in resources.items():
+            assert code.count(old) == uses, (name, old)
+            code = code.replace(old, new)
+        target.write_text(code)
+        added[relative] = canonical_smali_digest(target)
 
 if args.menu_navigation_insets:
     helper = Path("smartisanos/util/StockMenuNavigationInsets")
