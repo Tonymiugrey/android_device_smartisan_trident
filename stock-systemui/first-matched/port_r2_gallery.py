@@ -704,6 +704,7 @@ public class FileProvider {
     status_bar_receiver = "com/smartisan/gallery/ui/StatusBarClickEvent.smali"
     album_move_task = "com/smartisan/gallery/app/MovePhotosTask.smali"
     navigation_insets = "org/opensmartisanos/gallery/r2/R2GalleryNavigationInsets.smali"
+    bucket_cache = "com/smartisanos/gallery/data/BucketCache.smali"
 
     def adapt_gallery_runtime(tree):
         old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
@@ -881,6 +882,26 @@ public class FileProvider {
 
         edit(tree / media_sync, "handleResetAlarm()V", address_sync_alarm_to_gallery)
 
+        # Local Gallery uses the OEM fallback (state=0, sync=0, status=1)
+        # without invoking the disabled Cloud Gallery provider for every bucket.
+        def use_local_bucket_state(body):
+            old = """    invoke-virtual {v0}, Ljava/io/File;->toString()Ljava/lang/String;
+
+    move-result-object v0
+
+    invoke-direct {p0, p1, v2, v0}, Lcom/smartisanos/gallery/data/BucketCache;->getCloudGalleryBucketState(Landroid/content/Context;ILjava/lang/String;)Lcom/smartisanos/gallery/data/BucketCache$BucketData;
+
+    move-result-object v0"""
+            new = """    new-instance v0, Lcom/smartisanos/gallery/data/BucketCache$BucketData;
+    const/4 v5, 0x0
+    const/4 v6, 0x1
+    invoke-direct {v0, p0, v5, v5, v6}, Lcom/smartisanos/gallery/data/BucketCache$BucketData;-><init>(Lcom/smartisanos/gallery/data/BucketCache;III)V"""
+            return replace_once(body, old, new)
+
+        edit(tree / bucket_cache,
+             "getBucketItem(Landroid/content/Context;Ljava/lang/String;)Lcom/smartisanos/gallery/data/BucketItem;",
+             use_local_bucket_state)
+
         path = tree / storage_utils
         old = "invoke-static {}, Lsmartisanos/api/StorageManagerSmt;->getExternalSdcardPath()Ljava/lang/String;"
         edit(path, "getExternalSdcardPath()Ljava/lang/String;", lambda body: replace_once(body, old,
@@ -979,7 +1000,7 @@ public class FileProvider {
 
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
                        media_receiver, video_player, status_bar_receiver, media_sync, gallery_view,
-                       storage_utils, album_move_task, navigation_insets}
+                       storage_utils, album_move_task, navigation_insets, bucket_cache}
     runtime_changes.update(f"com/smartisan/gallery/app/InputBucketDialog{suffix}.smali"
                            for suffix in ("", "$1", "$2", "$8"))
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
