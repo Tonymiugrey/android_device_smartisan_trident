@@ -652,6 +652,17 @@ public class FileProvider {
 
 """
         edit(editor, "l()V", lambda body: replace_once(body, refresh, ""))
+        # The stock tool switch gates only the remote catalog on network consent.
+        def select_local_tool(body):
+            start = body.index("    .line 2\n")
+            end = body.index("    return-void", start)
+            assert '"hasObtainedNetPermission"' in body[start:end]
+            assert "->show()Landroid/app/AlertDialog;" in body[start:end]
+            return body[:start] + f"""    invoke-virtual {{p0, p1}}, L{owner[:-6]};->a(Lc/c/b/c/x/i;)V
+
+""" + body[end:]
+
+        edit(editor, "onModeToolClick(Lc/c/b/c/x/i;)V", select_local_tool)
 
         effect_policy = "c/c/b/c/v/a.smali"
 
