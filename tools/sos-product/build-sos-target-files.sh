@@ -8,12 +8,23 @@ work=$(realpath -e "$R1_BUILD_SCRATCH")
 product=device/smartisan/trident-foundation
 board=device/smartisan/trident
 package=target/product/trident/obj/PACKAGING/target_files_intermediates/sos_trident-target_files.zip
-prepare_only=${2:-}
-[[ -z "$prepare_only" || "$prepare_only" == --prepare-only ]]
+prepare_only=
+overlay="$work/overlay"
+case "${2:-}" in
+    "") ;;
+    --prepare-only) prepare_only=$2 ;;
+    --resume-overlay)
+        overlay=$(realpath -e "${3:?previous overlay directory required}")
+        runs=$(realpath -e "$checkout/../build-state/trident/runs")
+        [[ "$overlay" == "$runs/"*/scratch/overlay ]]
+        [[ -f "$overlay/out-upper/soong/build.sos_trident.ninja" ]]
+        ;;
+    *) exit 2 ;;
+esac
 [[ -f "$inputs/$product/AndroidProducts.mk" && -d "$checkout/out/soong" ]]
 
-mkdir -p "$work/overlay"/{source-base,output-base,source-upper,source-work,out-upper,out-work}
-export SOS_CHECKOUT="$checkout" SOS_INPUTS="$inputs" SOS_OVERLAY="$work/overlay"
+mkdir -p "$overlay"/{source-base,output-base,source-upper,source-work,out-upper,out-work}
+export SOS_CHECKOUT="$checkout" SOS_INPUTS="$inputs" SOS_OVERLAY="$overlay"
 export SOS_PREPARE_ONLY="$prepare_only" SOS_TARGET_PACKAGE="$package"
 
 unshare --user --map-root-user --mount --propagation private bash -euo pipefail <<'BUILD'
@@ -59,6 +70,6 @@ BUILD
 if [[ "$prepare_only" == --prepare-only ]]; then
     exit 0
 fi
-source_zip="$work/overlay/out-upper/$package"
+source_zip="$overlay/out-upper/$package"
 [[ -s "$source_zip" ]]
 mv "$source_zip" "$R1_BUILD_ARTIFACTS/sos_trident-target_files.zip"

@@ -68,6 +68,7 @@ patches = artifacts / "frameworks-base"
 patches.mkdir()
 base = checkout / "frameworks/base"
 for source in (recipe / "tnt-platform-context.patch",
+               recipe / "gallery-text-size.patch",
                recipe / "recorder/recorder-overlay-appop.patch",
                recipe / "systemui/r1-framework-resource-id-flag.patch",
                base / "core/res/r1-74ea-power-stable-ids-f30398f9c695.txt"):

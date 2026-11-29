@@ -13,7 +13,8 @@ sys.dont_write_bytecode = True
 device = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(device))
 from extract_r2_folder_framework import (
-    FRAMEWORK_SHA256, JAVA, SMALI, STOCK_SHA256, use_shared_library_classloader,
+    FRAMEWORK_SHA256, JAVA, SMALI, STOCK_SHA256, extract_gallery_intent,
+    use_shared_library_classloader,
 )
 from port_r2_gallery import canonical_smali_digest
 from port_shortcuts_location import digest, edit, replace_once
@@ -81,6 +82,59 @@ if args.menu_title_framework:
     framework = args.menu_title_framework
     if digest(framework) != FRAMEWORK_SHA256:
         raise ValueError(f"Unexpected R2 framework input: {framework}")
+    intent_output = work / "gallery-intent"
+    (intent_output / "smartisanos").mkdir(parents=True)
+    intent = extract_gallery_intent(framework, work / "gallery-intent-stock", intent_output)
+    relative = Path("smartisanos/api/IntentSmt.smali")
+    assert relative not in original
+    target = tree / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(intent.read_text().replace("\n\n.method ", "\n\n\n# direct methods\n.method ", 1))
+    added[relative] = canonical_smali_digest(target)
+
+    tween = "smartisanos/view/animation/TweenInterpolator"
+    framework_dex = f"{framework}/classes4.dex"
+    tween_probe = work / "tween-outer"
+    disassemble(framework_dex, tween_probe, (f"L{tween};",))
+    tween_types = {f"L{tween};", *re.findall(
+        rf"L{re.escape(tween)}\$[A-Za-z0-9_]+;",
+        (tween_probe / f"{tween}.smali").read_text(),
+    )}
+    tween_tree = work / "tween-family"
+    tween_classes = disassemble(framework_dex, tween_tree, sorted(tween_types))
+    assert set(tween_classes) == {Path(item[1:-1] + ".smali") for item in tween_types}
+    assert not original.keys() & tween_classes.keys()
+    for relative, checksum in tween_classes.items():
+        target = tree / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((tween_tree / relative).read_bytes())
+        added[relative] = checksum
+
+    text_view = "smartisanos/api/TextViewSmt"
+    text_tree = work / "text-view"
+    text_paths = disassemble(framework_dex, text_tree,
+                             (f"L{text_view};", f"L{text_view}$1;"))
+    outer = Path(text_view + ".smali")
+    inner = Path(text_view + "$1.smali")
+    assert set(text_paths) == {outer, inner} and not original.keys() & text_paths.keys()
+    text_methods, virtual = (text_tree / outer).read_text().split("\n\n# virtual methods\n")
+    method, = re.findall(
+        r"(?ms)^\.method public setMaxTextSize\(Landroid/widget/TextView;F\)V\n.*?^\.end method\n",
+        virtual,
+    )
+    start = method.index("    invoke-virtual")
+    end = method.index("    .line 74")
+    assert "Landroid/widget/TextViewSmtEx;->setMaxTextSize(F)V" in method[start:end]
+    method = method[:start] + (
+        "    invoke-virtual {p1, p2}, Landroid/widget/TextView;->setSmartisanMaxTextSizePx(F)V\n\n"
+    ) + method[end:]
+    # Keep the original singleton and expose the one text-size method used by Gallery.
+    target = tree / outer
+    target.write_text(text_methods + "\n\n# virtual methods\n" + method)
+    added[outer] = canonical_smali_digest(target)
+    (tree / inner).write_bytes((text_tree / inner).read_bytes())
+    added[inner] = text_paths[inner]
+
     name = "smartisanos/widget/MenuDialogTitleBar"
     names = [name] + [f"{name}${i}" for i in range(1, 5)]
     imported = work / "menu-title"

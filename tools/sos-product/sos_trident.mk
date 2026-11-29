@@ -6,6 +6,8 @@ $(call inherit-product,$(r1_foundation_product_path)/gallery.mk)
 $(call inherit-product,$(r1_foundation_product_path)/keyguard/keyguard.mk)
 $(call inherit-product,$(r1_foundation_product_path)/recorder/recorder.mk)
 $(call inherit-product,$(r1_foundation_product_path)/systemui/systemui.mk)
+# The selected Android platform keeps the Lineage SDK system-server JAR.
+$(call inherit-product,vendor/lineage/config/lineage_sdk_common.mk)
 $(call inherit-product,device/smartisan/trident/stock-systemui/first-matched/task-transition.mk)
 $(call inherit-product,device/smartisan/trident/audio/stock-r1/product.mk)
 $(call inherit-product,device/smartisan/trident/stock-media/product.mk)

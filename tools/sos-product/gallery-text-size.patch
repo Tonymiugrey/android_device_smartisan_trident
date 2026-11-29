@@ -1,0 +1,31 @@
+--- a/core/java/android/widget/TextView.java
++++ b/core/java/android/widget/TextView.java
+@@ -857,6 +857,7 @@
+     // display attributes
+     @UnsupportedAppUsage
+     private final TextPaint mTextPaint;
++    private float mSmartisanMaxTextSizePx = Float.MAX_VALUE;
+     @UnsupportedAppUsage
+     private boolean mUserSetTextScaleX;
+     @UnsupportedAppUsage
+@@ -4758,8 +4759,20 @@
+                 shouldRequestLayout);
+     }
+ 
++    /** @hide */
++    @UnsupportedAppUsage
++    public void setSmartisanMaxTextSizePx(float sizePx) {
++        mSmartisanMaxTextSizePx = sizePx;
++        if (sizePx < mTextPaint.getTextSize()) {
++            setRawTextSize(sizePx, true);
++        }
++    }
++
+     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.R, trackingBug = 170729553)
+     private void setRawTextSize(float size, boolean shouldRequestLayout) {
++        if (mSmartisanMaxTextSizePx != Float.MAX_VALUE) {
++            size = Math.min(size, mSmartisanMaxTextSizePx);
++        }
+         if (size != mTextPaint.getTextSize()) {
+             mTextPaint.setTextSize(size);
+ 

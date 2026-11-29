@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+from struct import unpack_from
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -21,6 +22,23 @@ def read_package(outer, installed, source, core_only=False):
         assert names, installed
         for name in names:
             assert built.read(name) == reviewed.read(name), (installed, name)
+
+
+def dex_defines(dex, descriptor):
+    def uint(offset):
+        return unpack_from("<I", dex, offset)[0]
+
+    strings, types, classes = uint(60), uint(68), uint(100)
+    for index in range(uint(96)):
+        type_index = uint(classes + 32 * index)
+        string_index = uint(types + 4 * type_index)
+        start = uint(strings + 4 * string_index)
+        while dex[start] & 0x80:
+            start += 1
+        start += 1
+        if dex[start:dex.index(b"\x00", start)] == descriptor:
+            return True
+    return False
 
 
 def main():
@@ -58,6 +76,14 @@ def main():
             (resources, "r2-framework-smartisanos-res.apk", False),
         ):
             read_package(package, name, args.release_inputs / source, core_only)
+        with ZipFile(BytesIO(package.read(library))) as shared:
+            dexes = [shared.read(name) for name in shared.namelist()
+                     if re.fullmatch(r"classes\d*\.dex", name)]
+            for descriptor in (b"Lsmartisanos/api/IntentSmt;",
+                               b"Lsmartisanos/view/animation/TweenInterpolator;",
+                               b"Lsmartisanos/api/TextViewSmt;",
+                               b"Lsmartisanos/app/ResolverDialog;"):
+                assert any(dex_defines(dex, descriptor) for dex in dexes), descriptor
         library_xml = installed(*(f"{p}/etc/permissions/r2-foundation-smartisanos.folder.xml"
                                   for p in ext))
         defaults = installed(*(f"{p}/etc/default-permissions/r2-foundation-recorder-default-permissions.xml"
