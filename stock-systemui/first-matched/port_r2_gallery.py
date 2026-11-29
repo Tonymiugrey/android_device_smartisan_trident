@@ -392,6 +392,50 @@ public class FileProvider {
 
     video_preview = "com/android/gallery3d/videoeditor/VideoTexturePlayer.smali"
     video_player = "com/smartisan/gallery/ui/MediaPlayerWrapper.smali"
+    storage_paths = "b/a/l/r.smali"
+
+    def list_removable_storage(body):
+        start = body.index('    const-string v0, "android.os.storage.StorageVolume"')
+        assert 'const-string v2, "getVolumeList"' in body[start:]
+        assert 'const-string v2, "getPath"' in body[start:]
+        assert 'const-string v4, "isRemovable"' in body[start:]
+        return body[:start] + """    if-eqz p0, :done
+
+    :start_storage
+    invoke-virtual {p0}, Landroid/os/storage/StorageManager;->getStorageVolumes()Ljava/util/List;
+    move-result-object v0
+    invoke-interface {v0}, Ljava/util/List;->iterator()Ljava/util/Iterator;
+    move-result-object v0
+
+    :next_volume
+    invoke-interface {v0}, Ljava/util/Iterator;->hasNext()Z
+    move-result v1
+    if-eqz v1, :done
+    invoke-interface {v0}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    move-result-object v1
+    check-cast v1, Landroid/os/storage/StorageVolume;
+    invoke-virtual {v1}, Landroid/os/storage/StorageVolume;->isRemovable()Z
+    move-result v2
+    if-eqz v2, :next_volume
+    invoke-virtual {v1}, Landroid/os/storage/StorageVolume;->getDirectory()Ljava/io/File;
+    move-result-object v1
+    if-eqz v1, :next_volume
+    invoke-virtual {v1}, Ljava/io/File;->getPath()Ljava/lang/String;
+    move-result-object v1
+    sget-object v2, Lb/a/l/r;->g:Ljava/util/List;
+    invoke-interface {v2, v1}, Ljava/util/List;->add(Ljava/lang/Object;)Z
+    goto :next_volume
+
+    :end_storage
+    .catch Ljava/lang/RuntimeException; {:start_storage .. :end_storage} :storage_unavailable
+
+    :storage_unavailable
+    move-exception v0
+
+    :done
+    sget-object p0, Lb/a/l/r;->g:Ljava/util/List;
+    return-object p0
+.end method"""
 
     def use_public_media_volume(path, player, level, calls):
         code = path.read_text()
@@ -439,6 +483,8 @@ public class FileProvider {
         # Gallery.onResume already requests this same local MediaStore sync.
         edit(tree / gallery_app, "initialize()V", lambda body: replace_once(body, local_sync, ""))
         use_public_media_volume(tree / video_preview, "p1", "p2", 1)
+        edit(tree / storage_paths, "a(Landroid/content/Context;)Ljava/util/List;",
+             list_removable_storage)
         old = """    const-string v1, "android.intent.extra.STREAM"
 
     .line 5
@@ -457,7 +503,7 @@ public class FileProvider {
     editor = work / "editor"
     editor.mkdir()
     changed = {owner, "c/c/b/e/a.smali", "b/a/a/a/k.smali", "com/android/gallery3d/app/GalleryAppImpl.smali",
-               video_preview}
+               video_preview, storage_paths}
     prepare(manifest_base, manifest_digest, patch, changed, editor, output,
             smali_digest=canonical_smali_digest)
     editor_apk = editor / source.name
