@@ -12,7 +12,10 @@ $(call inherit-product,device/smartisan/trident/stock-systemui/first-matched/tas
 $(call inherit-product,device/smartisan/trident/audio/stock-r1/product.mk)
 $(call inherit-product,device/smartisan/trident/stock-media/product.mk)
 
-PRODUCT_PACKAGES += GallerySmartisan
+# LineageActivityManager reads lineagesettings while installing system providers.
+PRODUCT_PACKAGES += \
+    GallerySmartisan \
+    LineageSettingsProvider
 
 PRODUCT_RELEASE_CONFIG_MAPS += device/smartisan/trident/stock-systemui/release/release_config_map.textproto
 

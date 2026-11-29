@@ -132,6 +132,10 @@ def main():
 
         ext = ("SYSTEM/system_ext", "SYSTEM_EXT")
         product = ("SYSTEM/product", "PRODUCT")
+        installed(*(f"{p}/priv-app/LineageSettingsProvider/LineageSettingsProvider.apk"
+                    for p in ext))
+        installed(*(f"{p}/etc/permissions/privapp_whitelist_org.lineageos.lineagesettings.xml"
+                    for p in ext))
         gallery = installed(*(f"{p}/app/R2FoundationGallery/R2FoundationGallery.apk"
                               for p in product))
         recorder = installed(*(f"{p}/app/R2FoundationScreenRecorder/R1DarwinScreenRecorder.apk"
