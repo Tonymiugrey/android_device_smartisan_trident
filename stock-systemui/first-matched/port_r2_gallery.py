@@ -598,6 +598,43 @@ public class FileProvider {
         return replace_once(replace_once(body, ".registers 4", ".registers 8"), old, new)
 
     def patch(tree):
+        editor = tree / owner
+        # Skip remote catalog initialization and refresh in the offline editor.
+        remote_request = """    new-instance v0, Lc/c/b/c/v/f;
+
+    iget-object v1, p0, Lcom/android/gallery3d/photoeditor/PhotoEditor2;->L:Lcom/android/gallery3d/photoeditor/vekotlin/IEffectUpdateListener;
+
+    const-string v2, "9.9.0"
+
+    invoke-direct {v0, p0, v1, v2}, Lc/c/b/c/v/f;-><init>(Landroid/content/Context;Lcom/android/gallery3d/photoeditor/vekotlin/IEffectUpdateListener;Ljava/lang/String;)V
+
+    iput-object v0, p0, Lcom/android/gallery3d/photoeditor/PhotoEditor2;->D:Lc/c/b/c/v/f;"""
+        edit(editor, "onCreate(Landroid/os/Bundle;)V",
+             lambda body: replace_once(body, remote_request, ""))
+        refresh = """    iget-object v0, p0, Lcom/android/gallery3d/photoeditor/PhotoEditor2;->D:Lc/c/b/c/v/f;
+
+    invoke-virtual {v0}, Lc/c/b/c/v/e;->b()V
+
+"""
+        edit(editor, "l()V", lambda body: replace_once(body, refresh, ""))
+
+        gesture = "com/android/gallery3d/photoeditor/view/CommonGestureRecognizer.smali"
+        stock_slop = """    invoke-static {}, Lsmartisanos/api/GestureDetectorSmt;->getInstance()Lsmartisanos/api/GestureDetectorSmt;
+
+    move-result-object p2
+
+    iget-object v0, p0, Lcom/android/gallery3d/photoeditor/view/CommonGestureRecognizer;->a:Landroid/view/GestureDetector;
+
+    const/4 v2, 0x4
+
+    invoke-virtual {p2, v0, v2}, Lsmartisanos/api/GestureDetectorSmt;->setUserTouchSlop(Landroid/view/GestureDetector;I)V"""
+        a15_slop = """    const/4 v2, 0x4
+
+    invoke-virtual {p2, v2}, Landroid/view/GestureDetector;->setSmartisanTouchSlop(I)V"""
+        edit(tree / gesture, "<init>(Landroid/content/Context;"
+             "Lcom/android/gallery3d/photoeditor/view/CommonGestureRecognizer$Listener;)V",
+             lambda body: replace_once(body, stock_slop, a15_slop))
+
         startup = "c/c/b/e/a.smali"
         old_handler = """    new-instance v0, Lc/c/b/e/a$a;
 
@@ -690,6 +727,7 @@ public class FileProvider {
     editor = work / "editor"
     editor.mkdir()
     changed = {owner, "c/c/b/e/a.smali", "b/a/a/a/k.smali", "com/android/gallery3d/app/GalleryAppImpl.smali",
+               "com/android/gallery3d/photoeditor/view/CommonGestureRecognizer.smali",
                video_preview, storage_paths, location_component}
     prepare(manifest_base, manifest_digest, patch, changed, editor, output,
             smali_digest=canonical_smali_digest)

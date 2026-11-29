@@ -90,6 +90,7 @@ base = checkout / "frameworks/base"
 gallery_patches = recipe.parent.parent / "stock-systemui/first-matched/r2-gallery/patches"
 for source in (recipe / "tnt-platform-context.patch",
                recipe / "gallery-text-size.patch",
+               gallery_patches / "gallery-doodle-gesture.patch",
                gallery_patches / "gallery-resolver-resources.patch",
                gallery_patches / "gallery-resolver-choices.patch",
                gallery_patches / "gallery-resolver-history.patch",

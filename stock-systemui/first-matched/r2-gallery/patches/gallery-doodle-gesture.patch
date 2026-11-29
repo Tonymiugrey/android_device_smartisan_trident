@@ -1,0 +1,15 @@
+--- a/core/java/android/view/GestureDetector.java
++++ b/core/java/android/view/GestureDetector.java
+@@ -515,6 +515,12 @@
+         mTouchSlopSquare = touchSlop * touchSlop;
+         mDoubleTapTouchSlopSquare = doubleTapTouchSlop * doubleTapTouchSlop;
+         mDoubleTapSlopSquare = doubleTapSlop * doubleTapSlop;
++    }
++
++    /** Sets the original Smartisan editor's scroll threshold in pixels. @hide */
++    @UnsupportedAppUsage
++    public void setSmartisanTouchSlop(int touchSlop) {
++        mTouchSlopSquare = touchSlop * touchSlop;
+     }
+
+     /**
