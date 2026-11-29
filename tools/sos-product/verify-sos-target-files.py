@@ -14,12 +14,17 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
-def read_package(outer, installed, source, core_only=False):
+def read_package(outer, installed, source, core_only=False, asset_prefix=None):
     with ZipFile(BytesIO(outer.read(installed))) as built, ZipFile(source) as reviewed:
         if core_only:
             relevant = re.compile(r"(?:classes\d*\.dex|AndroidManifest\.xml|resources\.arsc)")
             names = {name for name in reviewed.namelist() if relevant.fullmatch(name)}
             assert names == {name for name in built.namelist() if relevant.fullmatch(name)}
+            if asset_prefix:
+                assets = {name for name in reviewed.namelist() if name.startswith(asset_prefix)}
+                assert assets, (source, asset_prefix)
+                assert assets == {name for name in built.namelist() if name.startswith(asset_prefix)}
+                names.update(assets)
         else:
             names = set(reviewed.namelist())
             assert set(built.namelist()) == names, installed
@@ -173,7 +178,8 @@ def main():
             (library, "smartisanos.jar", False),
             (resources, "r2-framework-smartisanos-res.apk", False),
         ):
-            read_package(package, name, args.release_inputs / source, core_only)
+            read_package(package, name, args.release_inputs / source, core_only,
+                         asset_prefix="assets/stock_filters/" if name == gallery else None)
         check_dex_classes(package, gallery, (b"Lcom/android/gallery3d/photoeditor/StockPhotoEditorShare;",))
         check_dex_classes(package, library, (
             b"Lsmartisanos/api/VibratorSmt;",
