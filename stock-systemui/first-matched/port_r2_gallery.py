@@ -2,6 +2,7 @@
 
 from hashlib import file_digest, sha256
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,33 @@ SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))", re
 FOLDER_LIBRARY = "smartisanos.folder"
 SMARTISAN_UI_LIBRARY = "org.opensmartisanos.ui"
 R2_PLATFORM_RESOURCES_SHA256 = "9dd895fdcba12cf1983a014bab794a93200e7846c1bf6c9233c0c6d6830d0c31"
+STOCK_FILTER_MANIFEST_SHA256 = "a38182ab448e88ee2ef463055a45a5b6feeceac7e2dbe0a975149954d85d4340"
+
+
+def add_stock_filters(apk):
+    archive = Path.cwd().parent / "references/analysis/darwin-8.5.3/gallery-stock-filters"
+    manifest = (archive / "manifest.json").read_bytes()
+    if sha256(manifest).hexdigest() != STOCK_FILTER_MANIFEST_SHA256:
+        raise ValueError("Unexpected R2 Gallery filter manifest")
+    catalog = []
+    for row in json.loads(manifest)["effects"]:
+        effect_id = row["effect_id"]
+        icon = row["icon"]["file"]
+        catalog.append({
+            "effectId": effect_id,
+            "resourceId": row["resource_id"],
+            "name": row["name"],
+            "hint": row["hint"],
+            "iconUrl": [f"file:///android_asset/stock_filters/icons/{icon}"],
+            "fileUrl": [],
+        })
+        for kind, folder in (("filter", "bundles"), ("icon", "icons")):
+            member = row[kind]
+            data = (archive / member["file"]).read_bytes()
+            if len(data) != member["bytes"] or sha256(data).hexdigest() != member["sha256"]:
+                raise ValueError(f"Unexpected R2 filter asset: {member['file']}")
+            apk.writestr(f"assets/stock_filters/{folder}/{member['file']}", data)
+    apk.writestr("assets/stock_filters/catalog.json", json.dumps(catalog, ensure_ascii=False))
 
 
 def attribute(element, name):
@@ -453,6 +481,7 @@ def prepare_share_uri(source, settings_framework):
     helper = Path("com/android/gallery3d/photoeditor/StockPhotoEditorShare")
     volume_helper = Path("com/smartisan/gallery/util/StockGalleryStorage")
     gesture_helper = Path("com/android/gallery3d/photoeditor/view/StockEditorGestures")
+    filter_helper = Path("com/android/gallery3d/photoeditor/view/StockEditorFilters")
     output = Path(os.environ["R1_BUILD_OUTPUT"])
     candidate = output / "share-uri"
     candidate.mkdir()
@@ -488,19 +517,22 @@ public class FileProvider {
     java = Path(__file__).with_name("r2-gallery")
     subprocess.run([JAVA.with_name("javac"), "--release", "11", "-cp", sdk, "-d", classes,
                     java / "StockPhotoEditorShare.java", java / "StockGalleryStorage.java",
-                    java / "StockEditorGestures.java", stub], check=True)
+                    java / "StockEditorGestures.java", java / "StockEditorFilters.java", stub],
+                   check=True)
     dex = work / "dex"
     dex.mkdir()
     subprocess.run(["out/host/linux-x86/bin/d8", "--lib", sdk,
                     "--classpath", classes, "--min-api", "30", "--output", dex,
                     classes / helper.with_suffix(".class"),
                     classes / volume_helper.with_suffix(".class"),
-                    classes / gesture_helper.with_suffix(".class")], check=True)
+                    classes / gesture_helper.with_suffix(".class"),
+                    classes / filter_helper.with_suffix(".class")], check=True)
     imported = work / "smali"
     disassemble(dex / "classes.dex", imported)
     assert {p.relative_to(imported) for p in imported.rglob("*.smali")} == {
         helper.with_suffix(".smali"), volume_helper.with_suffix(".smali"),
         gesture_helper.with_suffix(".smali"),
+        filter_helper.with_suffix(".smali"),
     }
 
     # Gallery calls these stock getters for settings keys and calendar defaults.
@@ -621,6 +653,77 @@ public class FileProvider {
 """
         edit(editor, "l()V", lambda body: replace_once(body, refresh, ""))
 
+        effect_policy = "c/c/b/c/v/a.smali"
+
+        def remove_unused_effect_key(body):
+            source = re.compile(
+                r'const-string p2, "[0-9a-fA-F]{32}"(?=\n\n    \.line 12\n'
+                r'    invoke-virtual \{v6, p2\}, Lc/l/a/e/a/a\$b;->a\(Ljava/lang/String;\))')
+            body, count = source.subn('const-string p2, ""', body)
+            assert count == 1
+            return body
+
+        edit(tree / effect_policy, "a(Landroid/content/Context;Ljava/lang/String;)V",
+             remove_unused_effect_key)
+
+        menu = "com/android/gallery3d/photoeditor/view/FilterMenuView"
+        adapter = menu + "$b"
+        entity = "Lcom/android/gallery3d/photoeditor/vekotlin/RemoteEffectEntity;"
+
+        def use_bundled_catalog(body):
+            start = body.index("    .line 2\n")
+            end = body.index("    .line 4\n", start)
+            assert '"FilterPreference"' in body[start:end]
+            return body[:start] + f"""    iget-object v0, p0, L{menu};->i:Landroid/content/Context;
+
+    invoke-static {{v0}}, L{filter_helper};->catalog(Landroid/content/Context;)Ljava/lang/String;
+
+    move-result-object v0
+
+    const/4 v1, 0x0
+
+""" + body[end:]
+
+        def prepare_selected_filter(body):
+            body = replace_once(body, "    .registers 4", "    .registers 5")
+            body = replace_once(body, "    :cond_9\n", f"""    :cond_9
+    iget-object v0, p0, L{adapter};->d:L{menu};
+
+    invoke-virtual {{v0}}, Landroid/widget/LinearLayout;->getContext()Landroid/content/Context;
+
+    move-result-object v0
+
+    iget-object v1, p0, L{adapter};->a:Ljava/util/List;
+
+    invoke-interface {{v1, p1}}, Ljava/util/List;->get(I)Ljava/lang/Object;
+
+    move-result-object v1
+
+    check-cast v1, {entity}
+
+    invoke-virtual {{v1}}, {entity}->getEffectId()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-static {{v0, v1}}, L{filter_helper};->prepare(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v2
+
+    if-nez v2, :bundled_filter_ready
+
+    return-void
+
+    :bundled_filter_ready
+""")
+            start = body.index(f"    iget-object v1, p0, L{adapter};->a:Ljava/util/List;",
+                               body.index("    :goto_34\n"))
+            end = body.index("    iput-object v1, v0, Lc/c/b/c/r/e;->b:Ljava/lang/String;", start)
+            assert "->getUnzipPath()Ljava/lang/String;" in body[start:end]
+            return body[:start] + "    move-object v1, v2\n\n" + body[end:]
+
+        edit(tree / (menu + ".smali"), "c()V", use_bundled_catalog)
+        edit(tree / (adapter + ".smali"), "a(I)V", prepare_selected_filter)
+
         gesture = "com/android/gallery3d/photoeditor/view/CommonGestureRecognizer.smali"
         stock_slop = """    invoke-static {}, Lsmartisanos/api/GestureDetectorSmt;->getInstance()Lsmartisanos/api/GestureDetectorSmt;
 
@@ -731,6 +834,9 @@ public class FileProvider {
     editor.mkdir()
     changed = {owner, "c/c/b/e/a.smali", "b/a/a/a/k.smali", "com/android/gallery3d/app/GalleryAppImpl.smali",
                "com/android/gallery3d/photoeditor/view/CommonGestureRecognizer.smali",
+               "com/android/gallery3d/photoeditor/view/FilterMenuView.smali",
+               "com/android/gallery3d/photoeditor/view/FilterMenuView$b.smali",
+               "c/c/b/c/v/a.smali",
                video_preview, storage_paths, location_component}
     prepare(manifest_base, manifest_digest, patch, changed, editor, output,
             smali_digest=canonical_smali_digest)
@@ -1173,6 +1279,7 @@ public class FileProvider {
             "classes.dex", "classes2.dex",
         }
         apk.writestr("classes3.dex", extra_dex.read_bytes())
+        add_stock_filters(apk)
 
 
 if __name__ == "__main__":
