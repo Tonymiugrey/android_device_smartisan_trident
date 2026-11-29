@@ -1,0 +1,268 @@
+--- /dev/null
++++ b/core/java/android/app/SmartisanResolverHistory.java
+@@ -0,0 +1,75 @@
++package android.app;
++
++import android.compat.annotation.UnsupportedAppUsage;
++import android.content.ComponentName;
++import android.content.pm.IPackageManager;
++import android.content.pm.ResolveInfo;
++import android.os.RemoteException;
++
++import java.util.List;
++import java.util.WeakHashMap;
++
++/**
++ * Connects the original Smartisan share comparator to per-user package settings.
++ * @hide
++ */
++public final class SmartisanResolverHistory {
++    private static final WeakHashMap<ResolveInfo, Integer> sChosenCounts = new WeakHashMap<>();
++
++    private SmartisanResolverHistory() {}
++
++    @UnsupportedAppUsage
++    public static void load(List<ResolveInfo> targets) {
++        final IPackageManager packages = AppGlobals.getPackageManager();
++        if (packages == null || targets.isEmpty()) {
++            return;
++        }
++        final int size = targets.size();
++        final ComponentName[] components = new ComponentName[size];
++        for (int i = 0; i < size; i++) {
++            components[i] = componentOf(targets.get(i));
++        }
++        final int[] counts;
++        try {
++            counts = packages.getSmartisanChosenActivityCounts(components);
++        } catch (RemoteException | SecurityException denied) {
++            return;
++        }
++        if (counts == null || counts.length != size) {
++            return;
++        }
++        synchronized (sChosenCounts) {
++            for (int i = 0; i < size; i++) {
++                if (components[i] != null) {
++                    sChosenCounts.put(targets.get(i), counts[i]);
++                }
++            }
++        }
++    }
++
++    @UnsupportedAppUsage
++    public static int getCount(ResolveInfo target) {
++        synchronized (sChosenCounts) {
++            return sChosenCounts.getOrDefault(target, 0);
++        }
++    }
++
++    @UnsupportedAppUsage
++    public static void record(ResolveInfo target) {
++        final ComponentName component = componentOf(target);
++        final IPackageManager packages = AppGlobals.getPackageManager();
++        if (component == null || packages == null) {
++            return;
++        }
++        try {
++            packages.recordSmartisanChosenActivity(component);
++        } catch (RemoteException | SecurityException denied) {
++            // Recording ranking history is independent of the share already dispatched.
++        }
++    }
++
++    private static ComponentName componentOf(ResolveInfo target) {
++        return target == null || target.activityInfo == null
++                ? null : target.activityInfo.getComponentName();
++    }
++}
+--- a/core/java/android/content/pm/IPackageManager.aidl
++++ b/core/java/android/content/pm/IPackageManager.aidl
+@@ -859,4 +859,8 @@
+     String getPageSizeCompatWarningMessage(in String packageName);
+ 
+     List<String> getAllApexDirectories();
++
++    int[] getSmartisanChosenActivityCounts(in ComponentName[] components);
++    void recordSmartisanChosenActivity(in ComponentName component);
++    List<String> getSmartisanRecommendedPackages(in Intent intent);
+ }
+--- a/services/core/java/com/android/server/pm/PackageManagerService.java
++++ b/services/core/java/com/android/server/pm/PackageManagerService.java
+@@ -5263,6 +5263,55 @@
+             return null;
+         }
+ 
++        private int enforceSmartisanResolverCaller(Computer snapshot) {
++            final int callingUid = Binder.getCallingUid();
++            if (callingUid != Process.SYSTEM_UID) {
++                final String packageName = "com.android.gallery3d";
++                final PackageStateInternal gallery = snapshot.getPackageStateInternal(packageName);
++                if (gallery == null || !gallery.isSystem()
++                        || !snapshot.isCallerSameApp(packageName, callingUid)) {
++                    throw new SecurityException("Smartisan share history is for system Gallery");
++                }
++            }
++            return UserHandle.getUserId(callingUid);
++        }
++
++        @Override
++        public List<String> getSmartisanRecommendedPackages(Intent intent) {
++            final Computer snapshot = snapshotComputer();
++            final int userId = enforceSmartisanResolverCaller(snapshot);
++            return SmartisanShareRecommendations.find(intent, snapshot, userId);
++        }
++
++        @Override
++        public int[] getSmartisanChosenActivityCounts(ComponentName[] components) {
++            final Computer snapshot = snapshotComputer();
++            final int userId = enforceSmartisanResolverCaller(snapshot);
++            final int[] counts = new int[components == null ? 0 : components.length];
++            synchronized (mLock) {
++                for (int i = 0; i < counts.length; i++) {
++                    final ComponentName component = components[i];
++                    if (component != null && snapshot.getActivityInfo(component, 0, userId) != null) {
++                        counts[i] = mSettings.getSmartisanChosenActivityCountLPr(userId, component);
++                    }
++                }
++            }
++            return counts;
++        }
++
++        @Override
++        public void recordSmartisanChosenActivity(ComponentName component) {
++            final Computer snapshot = snapshotComputer();
++            final int userId = enforceSmartisanResolverCaller(snapshot);
++            if (component == null || snapshot.getActivityInfo(component, 0, userId) == null) {
++                return;
++            }
++            synchronized (mLock) {
++                mSettings.recordSmartisanChosenActivityLPw(userId, component);
++                mSettings.writePackageRestrictionsLPr(userId);
++            }
++        }
++
+         @Override
+         public ResolveInfo getLastChosenActivity(Intent intent, String resolvedType, int flags) {
+             return mPreferredActivityHelper.getLastChosenActivity(snapshotComputer(), intent,
+--- a/services/core/java/com/android/server/pm/Settings.java
++++ b/services/core/java/com/android/server/pm/Settings.java
+@@ -284,6 +284,8 @@
+     private static final String TAG_DISABLED_COMPONENTS = "disabled-components";
+     private static final String TAG_ENABLED_COMPONENTS = "enabled-components";
+     private static final String TAG_PACKAGE_RESTRICTIONS = "package-restrictions";
++    private static final String TAG_SMARTISAN_CHOSEN_ACTIVITIES = "chosen-activities";
++    private static final String ATTR_SMARTISAN_CHOSEN_COUNT = "code";
+     private static final String TAG_PACKAGE = "pkg";
+     private static final String TAG_SHARED_USER = "shared-user";
+     private static final String TAG_RUNTIME_PERMISSIONS = "runtime-permissions";
+@@ -500,6 +502,11 @@
+     private final WatchedSparseArray<PreferredIntentResolver> mPreferredActivities;
+     private final SnapshotCache<WatchedSparseArray<PreferredIntentResolver>>
+             mPreferredActivitiesSnapshot;
++
++    // Per-user share target counts, stored in the original SOS restrictions format.
++    @GuardedBy("mLock")
++    private final SparseArray<ArrayMap<ComponentName, Integer>> mSmartisanChosenActivities =
++            new SparseArray<>();
+ 
+     // The persistent preferred activities of the user's profile/device owner
+     // associated with particular intent filters.
+@@ -1826,6 +1833,7 @@
+ 
+     void readPackageRestrictionsLPr(int userId,
+             @NonNull ArrayMap<String, Long> origFirstInstallTimes) {
++        mSmartisanChosenActivities.remove(userId);
+         if (DEBUG_MU) {
+             Log.i(TAG, "Reading package restrictions for user=" + userId);
+         }
+@@ -2045,6 +2053,8 @@
+                         mDomainVerificationManager.setLegacyUserState(name, userId, verifState);
+                     } else if (tagName.equals("preferred-activities")) {
+                         readPreferredActivitiesLPw(parser, userId);
++                    } else if (tagName.equals(TAG_SMARTISAN_CHOSEN_ACTIVITIES)) {
++                        readSmartisanChosenActivitiesLPw(parser, userId);
+                     } else if (tagName.equals(TAG_PERSISTENT_PREFERRED_ACTIVITIES)) {
+                         readPersistentPreferredActivitiesLPw(parser, userId);
+                     } else if (tagName.equals(TAG_CROSS_PROFILE_INTENT_FILTERS)) {
+@@ -2238,6 +2248,64 @@
+      * for recording packages.xml internally and for supporting backup/restore of the
+      * preferred activity configuration.
+      */
++    @GuardedBy("mLock")
++    int getSmartisanChosenActivityCountLPr(int userId, ComponentName component) {
++        final ArrayMap<ComponentName, Integer> counts = mSmartisanChosenActivities.get(userId);
++        return counts == null ? 0 : counts.getOrDefault(component, 0);
++    }
++
++    @GuardedBy("mLock")
++    void recordSmartisanChosenActivityLPw(int userId, ComponentName component) {
++        ArrayMap<ComponentName, Integer> counts = mSmartisanChosenActivities.get(userId);
++        if (counts == null) {
++            counts = new ArrayMap<>();
++            mSmartisanChosenActivities.put(userId, counts);
++        }
++        final int oldCount = counts.getOrDefault(component, 0);
++        if (oldCount < Integer.MAX_VALUE) {
++            counts.put(component, oldCount + 1);
++        }
++    }
++
++    @GuardedBy("mLock")
++    private void readSmartisanChosenActivitiesLPw(TypedXmlPullParser parser, int userId)
++            throws IOException, XmlPullParserException {
++        final ArrayMap<ComponentName, Integer> counts = new ArrayMap<>();
++        final int depth = parser.getDepth();
++        while (XmlUtils.nextElementWithin(parser, depth)) {
++            if (TAG_ITEM.equals(parser.getName())) {
++                final String name = parser.getAttributeValue(null, ATTR_NAME);
++                final ComponentName component = name == null
++                        ? null : ComponentName.unflattenFromString(name);
++                final int count = parser.getAttributeInt(null, ATTR_SMARTISAN_CHOSEN_COUNT, 0);
++                if (component != null && count > 0) {
++                    counts.put(component, count);
++                }
++            }
++            XmlUtils.skipCurrentTag(parser);
++        }
++        if (!counts.isEmpty()) {
++            mSmartisanChosenActivities.put(userId, counts);
++        }
++    }
++
++    @GuardedBy("mLock")
++    private void writeSmartisanChosenActivitiesLPr(TypedXmlSerializer serializer, int userId)
++            throws IOException {
++        final ArrayMap<ComponentName, Integer> counts = mSmartisanChosenActivities.get(userId);
++        if (counts == null || counts.isEmpty()) {
++            return;
++        }
++        serializer.startTag(null, TAG_SMARTISAN_CHOSEN_ACTIVITIES);
++        for (int i = 0; i < counts.size(); i++) {
++            serializer.startTag(null, TAG_ITEM);
++            serializer.attribute(null, ATTR_NAME, counts.keyAt(i).flattenToString());
++            serializer.attributeInt(null, ATTR_SMARTISAN_CHOSEN_COUNT, counts.valueAt(i));
++            serializer.endTag(null, TAG_ITEM);
++        }
++        serializer.endTag(null, TAG_SMARTISAN_CHOSEN_ACTIVITIES);
++    }
++
+     void writePreferredActivitiesLPr(TypedXmlSerializer serializer, int userId, boolean full)
+             throws IllegalArgumentException, IllegalStateException, IOException {
+         serializer.startTag(null, "preferred-activities");
+@@ -2505,6 +2573,7 @@
+                     }
+ 
+                     writePreferredActivitiesLPr(serializer, userId, true);
++                    writeSmartisanChosenActivitiesLPr(serializer, userId);
+                     writePersistentPreferredActivitiesLPr(serializer, userId);
+                     writeCrossProfileIntentFiltersLPr(serializer, userId);
+                     writeDefaultAppsLPr(serializer, userId);
+@@ -4805,6 +4874,7 @@
+             entry.getValue().removeUser(userId);
+         }
+         mPreferredActivities.remove(userId);
++        mSmartisanChosenActivities.remove(userId);
+ 
+         synchronized (mPackageRestrictionsLock) {
+             getUserPackagesStateFile(userId).delete();

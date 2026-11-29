@@ -1,0 +1,141 @@
+--- a/core/java/android/app/ActivityOptions.java
++++ b/core/java/android/app/ActivityOptions.java
+@@ -585,6 +585,9 @@
+     private boolean mTransientLaunch;
+     private PictureInPictureParams mLaunchIntoPipParams;
+     private boolean mDismissKeyguardIfInsecure;
++    private static final String KEY_SMARTISAN_KEYGUARD_DISMISS_AFTER_DRAW =
++            "android.activity.smartisanKeyguardDismissAfterDraw";
++    private boolean mSmartisanKeyguardDismissAfterDraw;
+     @BackgroundActivityStartMode
+     private int mPendingIntentCreatorBackgroundActivityStartMode =
+             MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED;
+@@ -1448,6 +1451,8 @@
+         mIsEligibleForLegacyPermissionPrompt =
+                 opts.getBoolean(KEY_LEGACY_PERMISSION_PROMPT_ELIGIBLE);
+         mDismissKeyguardIfInsecure = opts.getBoolean(KEY_DISMISS_KEYGUARD_IF_INSECURE);
++        mSmartisanKeyguardDismissAfterDraw =
++                opts.getBoolean(KEY_SMARTISAN_KEYGUARD_DISMISS_AFTER_DRAW);
+         mPendingIntentCreatorBackgroundActivityStartMode = opts.getInt(
+                 KEY_PENDING_INTENT_CREATOR_BACKGROUND_ACTIVITY_START_MODE,
+                 MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED);
+@@ -2306,6 +2311,17 @@
+      */
+     public boolean getDismissKeyguardIfInsecure() {
+         return mDismissKeyguardIfInsecure;
++    }
++
++    /** @hide */
++    @UnsupportedAppUsage
++    public void setSmartisanKeyguardDismissAfterDraw(boolean request) {
++        mSmartisanKeyguardDismissAfterDraw = request;
++    }
++
++    /** @hide */
++    public boolean getSmartisanKeyguardDismissAfterDraw() {
++        return mSmartisanKeyguardDismissAfterDraw;
+     }
+ 
+     /**
+@@ -2582,6 +2598,9 @@
+         if (mDismissKeyguardIfInsecure) {
+             b.putBoolean(KEY_DISMISS_KEYGUARD_IF_INSECURE, mDismissKeyguardIfInsecure);
+         }
++        if (mSmartisanKeyguardDismissAfterDraw) {
++            b.putBoolean(KEY_SMARTISAN_KEYGUARD_DISMISS_AFTER_DRAW, true);
++        }
+         if (mPendingIntentCreatorBackgroundActivityStartMode
+                 != MODE_BACKGROUND_ACTIVITY_START_SYSTEM_DEFINED) {
+             b.putInt(KEY_PENDING_INTENT_CREATOR_BACKGROUND_ACTIVITY_START_MODE,
+--- a/services/core/java/com/android/server/wm/SafeActivityOptions.java
++++ b/services/core/java/com/android/server/wm/SafeActivityOptions.java
+@@ -249,6 +249,14 @@
+     private void checkPermissions(@Nullable Intent intent, @Nullable ActivityInfo aInfo,
+             @Nullable WindowProcessController callerApp, ActivityTaskSupervisor supervisor,
+             ActivityOptions options, int callingPid, int callingUid) {
++        if (options.getSmartisanKeyguardDismissAfterDraw()) {
++            final boolean gallery = callerApp != null && callerApp.mInfo.uid == callingUid
++                    && callerApp.mInfo.isSystemApp()
++                    && "com.android.gallery3d".equals(callerApp.mInfo.packageName);
++            if (aInfo == null || (callingUid != Process.SYSTEM_UID && !gallery)) {
++                options.setSmartisanKeyguardDismissAfterDraw(false);
++            }
++        }
+         // If a launch task id is specified, then ensure that the caller is the recents
+         // component or has the START_TASKS_FROM_RECENTS permission
+         if ((options.getLaunchTaskId() != INVALID_TASK_ID || options.getDisableStartingWindow())
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -881,6 +881,8 @@
+     boolean mEnteringAnimation;
+     boolean mOverrideTaskTransition;
+     boolean mDismissKeyguardIfInsecure;
++    private boolean mSmartisanKeyguardDismissAfterDraw;
++    private int mSmartisanKeyguardLaunchGeneration;
+     boolean mShareIdentity;
+ 
+     /** True if the activity has reported stopped; False if the activity becomes visible. */
+@@ -5142,6 +5144,7 @@
+                 mPendingOptions.abort();
+             }
+             setOptions(options);
++            maybeRequestSmartisanKeyguardDismiss();
+         }
+     }
+ 
+@@ -5150,6 +5153,8 @@
+     }
+ 
+     private void setOptions(@NonNull ActivityOptions options) {
++        mSmartisanKeyguardLaunchGeneration++;
++        mSmartisanKeyguardDismissAfterDraw = options.getSmartisanKeyguardDismissAfterDraw();
+         mLaunchedFromBubble = options.getLaunchedFromBubble();
+         mPendingOptions = options;
+         if (options.getAnimationType() == ANIM_REMOTE_ANIMATION) {
+@@ -6969,6 +6974,38 @@
+             }
+         }
+         updateReportedVisibilityLocked();
++        maybeRequestSmartisanKeyguardDismiss();
++    }
++
++    private boolean canRequestSmartisanKeyguardDismiss() {
++        return firstWindowDrawn && isAttached() && !finishing && !isRelaunching()
++                && visibleIgnoringKeyguard
++                && mDisplayContent != null && mDisplayContent.topRunningActivity() == this
++                && mAtmService.mAmInternal.isCurrentProfile(mUserId);
++    }
++
++    private void maybeRequestSmartisanKeyguardDismiss() {
++        if (!mSmartisanKeyguardDismissAfterDraw || !canRequestSmartisanKeyguardDismiss()) {
++            return;
++        }
++        mSmartisanKeyguardDismissAfterDraw = false;
++        final int displayId = android.view.Display.DEFAULT_DISPLAY;
++        final KeyguardController keyguard = mTaskSupervisor.getKeyguardController();
++        if (!keyguard.isKeyguardLocked(displayId)) {
++            return;
++        }
++        final int generation = mSmartisanKeyguardLaunchGeneration;
++        final long delay = keyguard.isKeyguardShowing(displayId) ? 500 : 0;
++        mAtmService.mH.postDelayed(() -> {
++            synchronized (mAtmService.mGlobalLock) {
++                if (generation == mSmartisanKeyguardLaunchGeneration
++                        && canRequestSmartisanKeyguardDismiss()
++                        && keyguard.isKeyguardLocked(displayId)) {
++                    // The normal keyguard controller still determines whether credentials are needed.
++                    keyguard.dismissKeyguard(token, null /* callback */, null /* message */);
++                }
++            }
++        }, delay);
+     }
+ 
+     /** Sets whether something has been visible in the task. */
+@@ -7039,6 +7076,7 @@
+ 
+     /** Called when the windows associated app window container are visible. */
+     void onWindowsVisible() {
++        maybeRequestSmartisanKeyguardDismiss();
+         if (DEBUG_VISIBILITY) Slog.v(TAG_WM, "Reporting visible in " + token);
+         mTaskSupervisor.stopWaitingForActivityVisible(this);
+         if (DEBUG_SWITCH) Log.v(TAG_SWITCH, "windowsVisibleLocked(): " + this);

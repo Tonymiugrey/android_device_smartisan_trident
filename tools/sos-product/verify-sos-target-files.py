@@ -53,14 +53,19 @@ def check_dex_classes(outer, member, descriptors):
             assert any(dex_defines(dex, descriptor) for dex in dexes), (member, descriptor)
 
 
-def check_resolver_resources(outer, member, scratch):
+def resource_ids(aapt2, apk):
+    resources = subprocess.check_output([aapt2, "dump", "resources", apk], text=True)
+    return {name: resource_id for resource_id, name in re.findall(
+        r"^    resource (0x[0-9a-f]+) (\S+)", resources, re.MULTILINE)}
+
+
+def check_resolver_resources(outer, member, scratch, resolver_framework):
     aapt2 = Path(__file__).resolve().parents[5] / "out/host/linux-x86/bin/aapt2"
     with tempfile.TemporaryDirectory(prefix="resolver-resources-", dir=scratch) as folder:
         apk = Path(folder) / "framework-res.apk"
         with outer.open(member) as source, apk.open("wb") as destination:
             shutil.copyfileobj(source, destination)
-        resources = subprocess.check_output([aapt2, "dump", "resources", apk], text=True)
-    names = set(re.findall(r"^    resource 0x[0-9a-f]+ (\S+)", resources, re.MULTILINE))
+        actual = resource_ids(aapt2, apk)
     required = {
         "style/Theme.SosGalleryResolver",
         "style/Theme.SosGalleryResolverPanel",
@@ -71,13 +76,21 @@ def check_resolver_resources(outer, member, scratch):
         "string/r2_gallery_resolver_which_application",
         "string/r2_gallery_resolver_which_home_application",
     }
-    assert required <= names, (member, sorted(required - names))
+    assert required <= actual.keys(), (member, sorted(required - actual.keys()))
+    if resolver_framework:
+        expected = resource_ids(aapt2, resolver_framework)
+        assert required <= expected.keys(), resolver_framework
+        changed = sorted(name for name, resource_id in expected.items()
+                         if actual.get(name) != resource_id)
+        assert not changed, (member, "Resource IDs differ from resolver build", changed[:20])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target_files", type=Path)
     parser.add_argument("release_inputs", type=Path)
+    parser.add_argument("--resolver-framework", type=Path,
+                        help="framework-res.apk used to assemble the resolver JAR")
     args = parser.parse_args()
     with ZipFile(args.target_files) as package:
         names = set(package.namelist())
@@ -109,6 +122,7 @@ def main():
             (resources, "r2-framework-smartisanos-res.apk", False),
         ):
             read_package(package, name, args.release_inputs / source, core_only)
+        check_dex_classes(package, gallery, (b"Lcom/android/gallery3d/photoeditor/StockPhotoEditorShare;",))
         check_dex_classes(package, library, (
             b"Lsmartisanos/api/IntentSmt;",
             b"Lsmartisanos/api/StockIntentExtras;",
@@ -129,7 +143,8 @@ def main():
         ))
         check_dex_classes(package, services, (b"Lcom/android/server/pm/SmartisanShareRecommendations;",))
         check_resolver_resources(package, framework_res,
-                                 os.environ.get("R1_BUILD_SCRATCH", args.target_files.parent))
+                                 os.environ.get("R1_BUILD_SCRATCH", args.target_files.parent),
+                                 args.resolver_framework)
         library_xml = installed(*(f"{p}/etc/permissions/r2-foundation-smartisanos.folder.xml"
                                   for p in ext))
         defaults = installed(*(f"{p}/etc/default-permissions/r2-foundation-recorder-default-permissions.xml"

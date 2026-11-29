@@ -1,0 +1,11 @@
+--- a/services/core/java/com/android/server/pm/Settings.java
++++ b/services/core/java/com/android/server/pm/Settings.java
+@@ -4804,7 +4804,8 @@
+         for (Entry<String, PackageSetting> entry : entries) {
+             entry.getValue().removeUser(userId);
+         }
+         mPreferredActivities.remove(userId);
++        mSmartisanChosenActivities.remove(userId);
+ 
+         synchronized (mPackageRestrictionsLock) {
+             getUserPackagesStateFile(userId).delete();

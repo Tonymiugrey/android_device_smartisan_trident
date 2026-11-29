@@ -1,0 +1,133 @@
+--- /dev/null
++++ b/core/res/res/values/r2_gallery_resolver_choices.xml
+@@ -0,0 +1,98 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_which_application">Complete Action Using</string>
++    <string name="r2_gallery_resolver_which_home_application">Select a Home app</string>
++
++    <string-array name="r2_gallery_resolver_social_apps">
++        <item>com.tencent.mobileqq</item>
++        <item>com.tencent.qqlite</item>
++        <item>com.tencent.mobileqqi</item>
++        <item>com.tencent.mm</item>
++        <item>com.sina.weibo</item>
++        <item>com.eico.weico</item>
++        <item>me.imid.fuubo</item>
++        <item>com.mzba.happy.laugh</item>
++        <item>com.weekr.me</item>
++        <item>com.immomo.momo</item>
++        <item>com.baidu.tieba</item>
++        <item>com.baidu.tieba_mini</item>
++        <item>com.baidu.tieba_hd</item>
++        <item>com.baidu.tieba_variant_youth</item>
++        <item>com.duowan.mobile</item>
++        <item>com.facebook.orca</item>
++        <item>com.facebook.katana</item>
++        <item>com.google.android.apps.plus</item>
++        <item>com.instagram.android</item>
++        <item>com.joelapenna.foursquared</item>
++        <item>com.foursquare.robin</item>
++        <item>com.pinterest</item>
++        <item>com.qzone</item>
++        <item>com.renren.mobile.android</item>
++        <item>com.skype.rover</item>
++        <item>com.tumblr</item>
++        <item>com.twitter.android</item>
++        <item>com.handmark.tweetcaster</item>
++        <item>com.levelup.touiteur</item>
++        <item>com.twidroid</item>
++        <item>com.echofon</item>
++        <item>net.janesoft.janetter.android.free</item>
++        <item>com.dotsandlines.carbon</item>
++        <item>com.jv.materialfalcon</item>
++        <item>it.mvilla.android.fenix</item>
++        <item>de.vanita5.twittnuker</item>
++        <item>com.whatsapp</item>
++        <item>com.zhihu.android</item>
++        <item>co.vine.android</item>
++        <item>com.alibaba.mobileim</item>
++        <item>jp.naver.line.android</item>
++        <item>com.andrewshu.android.reddit</item>
++        <item>com.onelouder.baconreader</item>
++        <item>com.phyora.apps.reddit_now</item>
++        <item>free.reddit.news</item>
++        <item>com.tencent.WBlog</item>
++        <item>cn.com.fetion</item>
++        <item>com.aol.mobile.aim</item>
++        <item>com.google.android.apps.blogger</item>
++        <item>com.hootsuite.droid.full</item>
++        <item>com.myspace.android</item>
++        <item>com.path</item>
++        <item>com.pica.msn</item>
++        <item>com.viber.voip</item>
++        <item>com.xiaomi.channel</item>
++        <item>com.yahoo.mobile.client.android.im</item>
++        <item>im.yixin</item>
++        <item>me.papa</item>
++        <item>com.duowan.lolbox</item>
++        <item>com.xiaoenai.app</item>
++        <item>com.yue.ai.yuanfen</item>
++        <item>com.youyuan.yyhl</item>
++        <item>com.nice.main</item>
++        <item>com.wumii.android.mimi</item>
++        <item>com.uu.uunavi</item>
++        <item>net.iaround</item>
++        <item>com.alibaba.android.babylon</item>
++        <item>com.vkontakte.android</item>
++        <item>com.snapchat.android</item>
++        <item>com.google.android.talk</item>
++        <item>kik.android</item>
++        <item>com.sgiggle.production</item>
++        <item>com.kakao.talk</item>
++        <item>org.telegram.messenger</item>
++        <item>org.thunderdog.challegram</item>
++        <item>com.futurebits.instamessage.free</item>
++        <item>com.weheartit</item>
++        <item>com.myyearbook.m</item>
++        <item>com.zoosk.zoosk</item>
++        <item>com.tinder</item>
++        <item>com.mico</item>
++        <item>com.match.android.matchmobile</item>
++        <item>tv.periscope.android</item>
++        <item>com.soft.blued</item>
++        <item>cn.myhug.baobao</item>
++        <item>com.alibaba.android.rimet</item>
++        <item>com.google.android.talk</item>
++        <item>com.tencent.qq.kddi</item>
++        <item>com.bullet.messenger</item>
++        <item>com.ss.android.lark</item>
++    </string-array>
++</resources>
+--- /dev/null
++++ b/core/res/res/values-ja/r2_gallery_resolver_choices.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_which_application">アプリケーションを選択</string>
++    <string name="r2_gallery_resolver_which_home_application">ホームアプリを選択</string>
++</resources>
+--- /dev/null
++++ b/core/res/res/values-ko/r2_gallery_resolver_choices.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_which_application">작업을 수행할 때 사용하는 애플리케이션</string>
++    <string name="r2_gallery_resolver_which_home_application">홈 앱 선택</string>
++</resources>
+--- /dev/null
++++ b/core/res/res/values-zh-rCN/r2_gallery_resolver_choices.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_which_application">选择应用</string>
++    <string name="r2_gallery_resolver_which_home_application">选择主屏幕应用</string>
++</resources>
+--- /dev/null
++++ b/core/res/res/values-zh-rTW/r2_gallery_resolver_choices.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="r2_gallery_resolver_which_application">選擇應用程式</string>
++    <string name="r2_gallery_resolver_which_home_application">選取主畫面應用程式</string>
++</resources>

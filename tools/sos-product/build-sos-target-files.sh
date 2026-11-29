@@ -9,6 +9,7 @@ product=device/smartisan/trident-foundation
 board=device/smartisan/trident
 package=target/product/trident/obj/PACKAGING/target_files_intermediates/sos_trident-target_files.zip
 prepare_only=
+goal=target-files-package
 overlay="$work/overlay"
 case "${2:-}" in
     "") ;;
@@ -18,6 +19,13 @@ case "${2:-}" in
         runs=$(realpath -e "$checkout/../build-state/trident/runs")
         [[ "$overlay" == "$runs/"*/scratch/overlay ]]
         [[ -f "$overlay/out-upper/soong/build.sos_trident.ninja" ]]
+        if [[ "${4:-}" == --framework-res-only ]]; then
+            [[ $# == 4 ]]
+            goal=framework-res
+            package=soong/.intermediates/frameworks/base/core/res/framework-res/android_common/framework-res.apk
+        else
+            [[ $# == 3 ]]
+        fi
         ;;
     *) exit 2 ;;
 esac
@@ -25,7 +33,7 @@ esac
 
 mkdir -p "$overlay"/{source-base,output-base,source-upper,source-work,out-upper,out-work}
 export SOS_CHECKOUT="$checkout" SOS_INPUTS="$inputs" SOS_OVERLAY="$overlay"
-export SOS_PREPARE_ONLY="$prepare_only" SOS_TARGET_PACKAGE="$package"
+export SOS_PREPARE_ONLY="$prepare_only" SOS_TARGET_PACKAGE="$package" SOS_BUILD_GOAL="$goal"
 
 unshare --user --map-root-user --mount --propagation private bash -euo pipefail <<'BUILD'
 tree="$SOS_CHECKOUT"
@@ -63,11 +71,15 @@ if [[ "$SOS_PREPARE_ONLY" == --prepare-only ]]; then
     exit 0
 fi
 touch "$R1_BUILD_OUTPUT/target-files-start"
-m -j"$R1_BUILD_SOONG_JOBS" target-files-package
-[[ "out/$SOS_TARGET_PACKAGE" -nt "$R1_BUILD_OUTPUT/target-files-start" ]]
+m -j"$R1_BUILD_SOONG_JOBS" "$SOS_BUILD_GOAL"
+if [[ "$SOS_BUILD_GOAL" == target-files-package ]]; then
+    [[ "out/$SOS_TARGET_PACKAGE" -nt "$R1_BUILD_OUTPUT/target-files-start" ]]
+else
+    cp "out/$SOS_TARGET_PACKAGE" "$R1_BUILD_ARTIFACTS/framework-res.apk"
+fi
 BUILD
 
-if [[ "$prepare_only" == --prepare-only ]]; then
+if [[ "$prepare_only" == --prepare-only || "$goal" == framework-res ]]; then
     exit 0
 fi
 source_zip="$overlay/out-upper/$package"

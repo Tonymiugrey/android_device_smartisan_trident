@@ -1,0 +1,266 @@
+--- /dev/null
++++ b/services/core/java/com/android/server/pm/SmartisanShareRecommendations.java
+@@ -0,0 +1,185 @@
++package com.android.server.pm;
++
++import android.content.Intent;
++import android.net.Uri;
++import android.os.Binder;
++import android.os.Environment;
++import android.os.FileUtils;
++import android.util.Slog;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.io.File;
++import java.io.IOException;
++import java.util.ArrayList;
++import java.util.List;
++
++/** The original SOS offline recommendation catalog for implicit file and map intents. */
++final class SmartisanShareRecommendations {
++    private static final String DEFAULTS = """
++                {
++                  "body": {
++                    "3gp": [
++                      "com.mxtech.videoplayer.ad",
++                      "com.moliplayer.android",
++                      "com.tencent.research.drop"
++                    ],
++                    "avi": [
++                      "com.mxtech.videoplayer.ad",
++                      "com.moliplayer.android",
++                      "com.tencent.research.drop"
++                    ],
++                    "flv": [
++                      "com.mxtech.videoplayer.ad",
++                      "com.moliplayer.android",
++                      "com.tencent.research.drop"
++                    ],
++                    "mkv": [
++                      "com.mxtech.videoplayer.ad",
++                      "com.moliplayer.android",
++                      "com.tencent.research.drop"
++                    ],
++                    "mp4": [
++                      "com.mxtech.videoplayer.ad",
++                      "com.moliplayer.android",
++                      "com.tencent.research.drop"
++                    ],
++                    "mov": [
++                      "com.mxtech.videoplayer.ad",
++                      "com.moliplayer.android",
++                      "com.tencent.research.drop"
++                    ],
++                    "wmv": [
++                      "com.mxtech.videoplayer.ad",
++                      "com.moliplayer.android",
++                      "com.tencent.research.drop"
++                    ],
++                    "xls": [
++                      "cn.wps.moffice_eng",
++                      "com.mobisystems.office",
++                      "com.infraware.office.link"
++                    ],
++                    "xlsx": [
++                      "cn.wps.moffice_eng",
++                      "com.mobisystems.office",
++                      "com.infraware.office.link"
++                    ],
++                    "ppt": [
++                      "cn.wps.moffice_eng",
++                      "com.mobisystems.office",
++                      "com.infraware.office.link"
++                    ],
++                    "pptx": [
++                      "cn.wps.moffice_eng",
++                      "com.mobisystems.office",
++                      "com.infraware.office.link"
++                    ],
++                    "doc": [
++                      "cn.wps.moffice_eng",
++                      "com.mobisystems.office",
++                      "com.infraware.office.link"
++                    ],
++                    "docx": [
++                      "cn.wps.moffice_eng",
++                      "com.mobisystems.office",
++                      "com.infraware.office.link"
++                    ],
++                    "pdf": [
++                      "com.Foxit.Mobile.PDF",
++                      "cn.wps.moffice_eng"
++                    ],
++                    "rar": [
++                      "com.estrongs.android.pop",
++                      "xcxin.filexpert"
++                    ],
++                    "zip": [
++                      "com.estrongs.android.pop",
++                      "xcxin.filexpert"
++                    ],
++                    "x-gzip": [
++                      "com.estrongs.android.pop",
++                      "xcxin.filexpert"
++                    ],
++                    "geo": [
++                      "com.autonavi.minimap",
++                      "com.baidu.BaiduMap",
++                      "com.tencent.map"
++                    ]
++                  },
++                  "head": {
++                    "code": 0,
++                    "message": ""
++                  }
++                }
++                """;
++    private static final String TAG = "SmartisanRecommendations";
++
++    private SmartisanShareRecommendations() {}
++
++    private static final class Catalog {
++        static final JSONObject PACKAGES = readCatalog();
++    }
++
++    static List<String> find(Intent intent, Computer snapshot, int userId) {
++        final String category = categoryOf(intent);
++        if (category == null) {
++            return null;
++        }
++        final JSONArray entries = Catalog.PACKAGES.optJSONArray(category);
++        if (entries == null) {
++            return null;
++        }
++        final List<String> result = new ArrayList<>();
++        final long token = Binder.clearCallingIdentity();
++        try {
++            for (int i = 0; i < entries.length(); i++) {
++                final String name = entries.optString(i);
++                if (!name.isEmpty() && !snapshot.isPackageAvailable(name, userId)) {
++                    result.add(name);
++                }
++            }
++        } finally {
++            Binder.restoreCallingIdentity(token);
++        }
++        return result;
++    }
++
++    private static String categoryOf(Intent intent) {
++        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
++                || intent.getComponent() != null || intent.getPackage() != null) {
++            return null;
++        }
++        final Uri uri = intent.getData();
++        if (uri == null) {
++            return null;
++        }
++        if ("geo".equals(uri.getScheme())) {
++            return "geo";
++        }
++        if (!"file".equals(uri.getScheme())) {
++            return null;
++        }
++        final String path = uri.getLastPathSegment();
++        final int dot = path == null ? -1 : path.lastIndexOf('.');
++        return dot < 0 || dot == path.length() - 1 ? null : path.substring(dot + 1);
++    }
++
++    private static JSONObject readCatalog() {
++        final File file = new File(Environment.getDataSystemDirectory(),
++                "appstore_recommended_apps.json");
++        if (file.exists()) {
++            try {
++                return new JSONObject(FileUtils.readTextFile(file, 0, null)).getJSONObject("body");
++            } catch (IOException | JSONException e) {
++                Slog.w(TAG, "Could not read saved recommendation catalog", e);
++            }
++        }
++        try {
++            return new JSONObject(DEFAULTS).getJSONObject("body");
++        } catch (JSONException impossible) {
++            throw new AssertionError(impossible);
++        }
++    }
++}
+--- /dev/null
++++ b/core/java/android/app/SmartisanResolverRecommendations.java
+@@ -0,0 +1,75 @@
++package android.app;
++
++import android.compat.annotation.UnsupportedAppUsage;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.IPackageManager;
++import android.content.pm.ResolveInfo;
++import android.os.RemoteException;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++import java.util.Set;
++import java.util.WeakHashMap;
++
++/**
++ * Keeps the original store recommendation next to the normal app targets when available.
++ * @hide
++ */
++public final class SmartisanResolverRecommendations {
++    private static final String STORE_PACKAGE = "com.smartisanos.appstore";
++    private static final Set<ResolveInfo> sStoreResults =
++            Collections.newSetFromMap(new WeakHashMap<>());
++
++    private SmartisanResolverRecommendations() {}
++
++    @UnsupportedAppUsage
++    public static List<String> find(Intent intent) {
++        final IPackageManager packages = AppGlobals.getPackageManager();
++        if (packages == null) {
++            return null;
++        }
++        try {
++            return packages.getSmartisanRecommendedPackages(intent);
++        } catch (RemoteException | SecurityException denied) {
++            return null;
++        }
++    }
++
++    @UnsupportedAppUsage
++    public static List<ResolveInfo> addStoreResult(Context context, List<ResolveInfo> targets,
++            List<String> recommendations) {
++        if (targets == null || recommendations == null || recommendations.isEmpty()
++                || targets.size() > 1) {
++            return targets;
++        }
++        if (targets.size() == 1 && (targets.get(0).activityInfo == null
++                || !"com.tencent.mobileqq".equals(targets.get(0).activityInfo.packageName))) {
++            return targets;
++        }
++        final Intent search = new Intent("com.smartisanos.appstore.search_packages")
++                .setPackage(STORE_PACKAGE);
++        final ResolveInfo resolved = context.getPackageManager().resolveActivity(search, 0);
++        if (resolved == null || resolved.activityInfo == null
++                || !STORE_PACKAGE.equals(resolved.activityInfo.packageName)
++                || !resolved.activityInfo.applicationInfo.isSystemApp()) {
++            return targets;
++        }
++        final ResolveInfo result = new ResolveInfo(resolved);
++        result.isDefault = true;
++        synchronized (sStoreResults) {
++            sStoreResults.add(result);
++        }
++        final List<ResolveInfo> augmented = new ArrayList<>(targets);
++        augmented.add(result);
++        return augmented;
++    }
++
++    @UnsupportedAppUsage
++    public static boolean isStoreResult(ResolveInfo result) {
++        synchronized (sStoreResults) {
++            return sStoreResults.contains(result);
++        }
++    }
++}

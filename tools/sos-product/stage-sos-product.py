@@ -71,6 +71,12 @@ gallery_patches = recipe.parent.parent / "stock-systemui/first-matched/r2-galler
 for source in (recipe / "tnt-platform-context.patch",
                recipe / "gallery-text-size.patch",
                gallery_patches / "gallery-resolver-resources.patch",
+               gallery_patches / "gallery-resolver-choices.patch",
+               gallery_patches / "gallery-resolver-history.patch",
+               gallery_patches / "gallery-resolver-user-cleanup.patch",
+               gallery_patches / "gallery-resolver-recommendations.patch",
+               gallery_patches / "gallery-resolver-badge.patch",
+               gallery_patches / "gallery-resolver-keyguard-launch.patch",
                recipe / "recorder/recorder-overlay-appop.patch",
                recipe / "systemui/r1-framework-resource-id-flag.patch",
                base / "core/res/r1-74ea-power-stable-ids-f30398f9c695.txt"):
