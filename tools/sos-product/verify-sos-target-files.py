@@ -14,17 +14,24 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
-def read_package(outer, installed, source, core_only=False, asset_prefix=None):
+def read_package(outer, installed, source, core_only=False, asset_prefix=None,
+                 verify_payload=False):
     with ZipFile(BytesIO(outer.read(installed))) as built, ZipFile(source) as reviewed:
         if core_only:
             relevant = re.compile(r"(?:classes\d*\.dex|AndroidManifest\.xml|resources\.arsc)")
-            names = {name for name in reviewed.namelist() if relevant.fullmatch(name)}
-            assert names == {name for name in built.namelist() if relevant.fullmatch(name)}
+            payload = ("res/", "assets/", "lib/") if verify_payload else ()
+            if asset_prefix is not None:
+                payload += (asset_prefix,)
+
+            def entries(package):
+                return {entry.filename for entry in package.infolist()
+                        if relevant.fullmatch(entry.filename)
+                        or (not entry.is_dir() and entry.filename.startswith(payload))}
+
+            names = entries(reviewed)
+            assert names == entries(built), installed
             if asset_prefix:
-                assets = {name for name in reviewed.namelist() if name.startswith(asset_prefix)}
-                assert assets, (source, asset_prefix)
-                assert assets == {name for name in built.namelist() if name.startswith(asset_prefix)}
-                names.update(assets)
+                assert any(name.startswith(asset_prefix) for name in names), (source, asset_prefix)
         else:
             names = set(reviewed.namelist())
             assert set(built.namelist()) == names, installed
@@ -179,7 +186,8 @@ def main():
             (resources, "r2-framework-smartisanos-res.apk", False),
         ):
             read_package(package, name, args.release_inputs / source, core_only,
-                         asset_prefix="assets/stock_filters/" if name == gallery else None)
+                         asset_prefix="assets/stock_filters/" if name == gallery else None,
+                         verify_payload=name in (gallery, recorder))
         check_dex_classes(package, gallery, (b"Lcom/android/gallery3d/photoeditor/StockPhotoEditorShare;",))
         check_dex_classes(package, library, (
             b"Lsmartisanos/api/VibratorSmt;",
