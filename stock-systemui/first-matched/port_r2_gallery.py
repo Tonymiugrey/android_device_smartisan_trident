@@ -400,6 +400,19 @@ public class FileProvider {
         assert code.count(old) == calls
         path.write_text(code.replace(old, new))
 
+    def register_protected_receiver(body, permission):
+        old = "    invoke-virtual {v1, v2, v0}, Landroid/content/Context;->registerReceiver(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;"
+        new = f"""    move-object v3, v0
+
+    const-string v4, "{permission}"
+
+    const/4 v5, 0x0
+
+    const/4 v6, 0x2
+
+    invoke-virtual/range {{v1 .. v6}}, Landroid/content/Context;->registerReceiver(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;Ljava/lang/String;Landroid/os/Handler;I)Landroid/content/Intent;"""
+        return replace_once(replace_once(body, ".registers 4", ".registers 8"), old, new)
+
     def patch(tree):
         startup = "c/c/b/e/a.smali"
         old_handler = """    new-instance v0, Lc/c/b/e/a$a;
@@ -412,22 +425,9 @@ public class FileProvider {
         # This pre-handler only logs the OEM build banner. Keep Android's handler.
         edit(tree / startup, "a()V", lambda body: replace_once(body, old_handler, ""))
 
-        def register_media_changes(body):
-            # MediaProvider sends scan completion from its own UID. Keep receiving
-            # it and the system mount events, but require the sender permission.
-            old = "    invoke-virtual {v1, v2, v0}, Landroid/content/Context;->registerReceiver(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;"
-            new = """    move-object v3, v0
-
-    const-string v4, "android.permission.WRITE_MEDIA_STORAGE"
-
-    const/4 v5, 0x0
-
-    const/4 v6, 0x2
-
-    invoke-virtual/range {v1 .. v6}, Landroid/content/Context;->registerReceiver(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;Ljava/lang/String;Landroid/os/Handler;I)Landroid/content/Intent;"""
-            return replace_once(replace_once(body, ".registers 4", ".registers 8"), old, new)
-
-        edit(tree / "b/a/a/a/k.smali", "c()V", register_media_changes)
+        # MediaProvider sends scan completion from its own UID.
+        edit(tree / "b/a/a/a/k.smali", "c()V",
+             lambda body: register_protected_receiver(body, "android.permission.WRITE_MEDIA_STORAGE"))
         gallery_app = "com/android/gallery3d/app/GalleryAppImpl.smali"
         local_sync = """    const-string v0, "application"
 
@@ -468,6 +468,7 @@ public class FileProvider {
     accessibility_view = "com/smartisan/gallery/app/AccessibilityView.smali"
     accessibility_helper = "com/smartisan/gallery/app/AccessibilityView$GalleryAccessibilityHelper.smali"
     media_receiver = "com/smartisanos/picture/service/ServiceReceiver.smali"
+    status_bar_receiver = "com/smartisan/gallery/ui/StatusBarClickEvent.smali"
 
     def adapt_gallery_runtime(tree):
         old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
@@ -584,8 +585,11 @@ public class FileProvider {
              local_media_mount)
         use_public_media_volume(tree / video_player, "p1", "v0", 2)
 
+        edit(tree / status_bar_receiver, "resume()V",
+             lambda body: register_protected_receiver(body, "android.permission.STATUS_BAR_SERVICE"))
+
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
-                       media_receiver, video_player}
+                       media_receiver, video_player, status_bar_receiver}
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
             work, dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
     # The first stock DEX already uses every field index. Load the additions in
