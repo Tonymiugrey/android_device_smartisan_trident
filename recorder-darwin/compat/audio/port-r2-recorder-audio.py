@@ -26,6 +26,7 @@ RELEASE_DIGEST = "00778d3f74493b9f2a6b7e33837d1ee9e53b68a2a3683fb94c0ce834fe45e8
 PACKAGE = "com.smartisanos.screenrecorder"
 SETTINGS = PACKAGE.replace(".", "/") + "/phone/ui/ScreenRecorderSettings"
 SETTINGS_ENTRY = Path(PACKAGE.replace(".", "/") + "/extscreen/ExtFloatingViewManager.smali")
+TITLE_WINDOW = SETTINGS_ENTRY.parent / "ui/ExtTitleWindow.smali"
 BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
 BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
                 "DarwinAudioRecording", "DarwinRecorderResources"}
@@ -132,6 +133,13 @@ def adapt_settings(tree):
 """
     edit(tree / SETTINGS_ENTRY, "settingButtonClick(Z)V",
          lambda code: replace_once(code, collapse, ""))
+    disabled_settings = """    iget-object v1, p0, Lcom/smartisanos/screenrecorder/extscreen/ui/ExtTitleWindow;->mBtnBlackSetting:Landroid/widget/CheckBox;
+
+    invoke-virtual {v1, v0}, Landroid/widget/CheckBox;->setEnabled(Z)V
+
+"""
+    edit(tree / TITLE_WINDOW, "initBlackLayout(Landroid/view/ViewGroup;)V",
+         lambda code: replace_once(code, disabled_settings, ""))
     stock_log = "Lsmartisanos/util/LogTag;->d(Ljava/lang/String;Ljava/lang/String;)V"
     android_log = "Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I"
     for path, calls in ((settings, 2), (settings.with_name(settings.stem + "$4.smali"), 1)):
@@ -231,7 +239,7 @@ def replace_bridge(apk, work, destination):
         assert {p for p in original.keys() - existing_bridge
                 if original[p] != actual[p]} == {
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
-            Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY,
+            Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, TITLE_WINDOW,
         } | STOCK_ACTIVITIES.keys()
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:
