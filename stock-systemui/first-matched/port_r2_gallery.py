@@ -239,7 +239,10 @@ def main():
     mode.add_argument("--system-library", action="store_true")
     mode.add_argument("--window-compat", action="store_true")
     mode.add_argument("--share-uri", action="store_true")
+    parser.add_argument("--settings-framework", type=Path, help="Original R2 framework.jar")
     args = parser.parse_args()
+    if args.share_uri != (args.settings_framework is not None):
+        parser.error("--share-uri and --settings-framework must be used together")
     if args.navigation:
         prepare_navigation(args.source)
     elif args.local_entry:
@@ -250,7 +253,7 @@ def main():
     elif args.window_compat:
         prepare_window_compat(args.source)
     elif args.share_uri:
-        prepare_share_uri(args.source)
+        prepare_share_uri(args.source, args.settings_framework)
     else:
         prepare_manifest(args.source)
 
@@ -316,9 +319,11 @@ def prepare_window_compat(source):
             dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
 
 
-def prepare_share_uri(source):
+def prepare_share_uri(source, settings_framework):
     sys.dont_write_bytecode = True
-    from port_shortcuts_location import JAVA, disassemble, edit, prepare, replace_once
+    from extract_r2_folder_framework import FRAMEWORK_SHA256, select_methods
+    from extract_r2_folder_framework import disassemble as disassemble_classes
+    from port_shortcuts_location import JAVA, SMALI, disassemble, edit, prepare, replace_once
 
     owner = "com/android/gallery3d/photoeditor/PhotoEditor2.smali"
     helper = Path("com/android/gallery3d/photoeditor/StockPhotoEditorShare")
@@ -358,7 +363,71 @@ public class FileProvider {
     class_file = helper.with_suffix(".smali")
     assert {p.relative_to(imported) for p in imported.rglob("*.smali")} == {class_file}
 
+    # Gallery calls these stock getters for settings keys and calendar defaults.
+    # They return literals and need no original settings service in the app.
+    with settings_framework.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != FRAMEWORK_SHA256:
+            raise ValueError(f"Unexpected R2 framework input: {settings_framework}")
+    descriptor = "Lsmartisanos/api/SettingsSmt;"
+    stock_settings = disassemble_classes(
+        f"{settings_framework}/classes4.dex", work / "stock-settings", descriptor, ("SettingsSmt",),
+    )["SettingsSmt"]
+    getters = ["public static get_CALENDAR_FIRST_DAY_OF_WEEK_DEFAULT()I"]
+    getters.extend(f"public static get_{key}()Ljava/lang/String;" for key in (
+        "CALENDAR_KEY_FIRST_DAY_OF_WEEK", "CUSTOM_THUMB_PULLDOWN_WALLPAPER_URI",
+        "DISABLE_NOTIFICATION", "LAUNCHER_MODE", "LOCKSCREEN_BACKGROUND", "SCREENSHOT_NOTIFICATION",
+    ))
+    settings_code = select_methods(stock_settings.read_text(), getters)
+    if re.search(r"(?m)^    (?:invoke-|[is]get|new-)", settings_code):
+        raise ValueError("Expected R2 Gallery settings getters to return literals")
+    settings = imported / "smartisanos/api/SettingsSmt.smali"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(settings_code)
+    extra_dex = work / "classes3.dex"
+    subprocess.run([JAVA, "-jar", SMALI / "smali.jar", "assemble", "--api", "30",
+                    imported, "-o", extra_dex], check=True)
+    roundtrip = disassemble_classes(extra_dex, work / "settings-readback", descriptor,
+                                    ("SettingsSmt",))["SettingsSmt"]
+    assert select_methods(roundtrip.read_text(), getters) == settings_code
+
     def patch(tree):
+        startup = "c/c/b/e/a.smali"
+        old_handler = """    new-instance v0, Lc/c/b/e/a$a;
+
+    invoke-direct {v0}, Lc/c/b/e/a$a;-><init>()V
+
+    invoke-static {v0}, Ljava/lang/Thread;->setUncaughtExceptionPreHandler(Ljava/lang/Thread$UncaughtExceptionHandler;)V
+
+"""
+        # This pre-handler only logs the OEM build banner. Keep Android's handler.
+        edit(tree / startup, "a()V", lambda body: replace_once(body, old_handler, ""))
+
+        def register_media_changes(body):
+            # MediaProvider sends scan completion from its own UID. Keep receiving
+            # it and the system mount events, but require the sender permission.
+            old = "    invoke-virtual {v1, v2, v0}, Landroid/content/Context;->registerReceiver(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;"
+            new = """    move-object v3, v0
+
+    const-string v4, "android.permission.WRITE_MEDIA_STORAGE"
+
+    const/4 v5, 0x0
+
+    const/4 v6, 0x2
+
+    invoke-virtual/range {v1 .. v6}, Landroid/content/Context;->registerReceiver(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;Ljava/lang/String;Landroid/os/Handler;I)Landroid/content/Intent;"""
+            return replace_once(replace_once(body, ".registers 4", ".registers 8"), old, new)
+
+        edit(tree / "b/a/a/a/k.smali", "c()V", register_media_changes)
+        gallery_app = "com/android/gallery3d/app/GalleryAppImpl.smali"
+        local_sync = """    const-string v0, "application"
+
+    .line 6
+    invoke-static {p0, v0}, Lcom/smartisanos/gallery/data/DatabaseSyncService;->startSyncMediaProvider(Landroid/content/Context;Ljava/lang/String;)V
+
+"""
+        # Providers can start the process in the background. The original
+        # Gallery.onResume already requests this same local MediaStore sync.
+        edit(tree / gallery_app, "initialize()V", lambda body: replace_once(body, local_sync, ""))
         old = """    const-string v1, "android.intent.extra.STREAM"
 
     .line 5
@@ -374,15 +443,73 @@ public class FileProvider {
     :share_uri_ready"""
         edit(tree / owner, "c(Landroid/net/Uri;)V", lambda body: replace_once(body, old, new))
 
-    prepare(manifest_base, manifest_digest, patch, {owner}, candidate, output,
+    editor = work / "editor"
+    editor.mkdir()
+    changed = {owner, "c/c/b/e/a.smali", "b/a/a/a/k.smali", "com/android/gallery3d/app/GalleryAppImpl.smali"}
+    prepare(manifest_base, manifest_digest, patch, changed, editor, output,
             smali_digest=canonical_smali_digest)
-    # The first stock DEX already uses every field index. Keep the helper in its
-    # own DEX, loaded by the same app class loader, without relocating stock classes.
+    editor_apk = editor / source.name
+    with editor_apk.open("rb") as stream:
+        editor_digest = file_digest(stream, "sha256").hexdigest()
+    display_util = "c/j/b/f/b/b.smali"
+    gallery_utils = "com/smartisan/gallery/util/GalleryUtils.smali"
+
+    def adapt_display(tree):
+        old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
+        new = """    invoke-static {p0}, Lc/j/b/f/b/b;->a(Landroid/content/Context;)Landroid/view/Display;
+
+    move-result-object p0
+
+    invoke-virtual {p0}, Landroid/view/Display;->getDisplayId()I
+
+    move-result p0
+
+    if-lez p0, :handset_display
+
+    const/4 p0, 0x1
+
+    goto :display_checked
+
+    :handset_display
+    const/4 p0, 0x0
+
+    :display_checked"""
+        edit(tree / display_util, "b(Landroid/content/Context;)Z", lambda body: replace_once(
+            body, old + "\n\n    move-result p0", new))
+
+        def height(body):
+            start = body.index("    .line 2\n")
+            end = body.index("    .line 4\n", start)
+            assert "SmtPCUtils;->getWindowState" in body[start:end]
+            return body[:start] + """    invoke-static {p0}, Lc/j/b/f/b/b;->b(Landroid/content/Context;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_1a
+
+    invoke-virtual {p0}, Landroid/app/Activity;->isInMultiWindowMode()Z
+
+    move-result v0
+
+    if-nez v0, :cond_1a
+
+    const/4 p0, 0x0
+
+    return p0
+
+""" + body[end:]
+
+        edit(tree / gallery_utils, "getStatusBarHeight(Landroid/app/Activity;)I", height)
+
+    prepare(editor_apk, editor_digest, adapt_display, {display_util, gallery_utils}, candidate,
+            work, dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
+    # The first stock DEX already uses every field index. Load the additions in
+    # their own DEX with the same app class loader, keeping stock classes in place.
     with ZipFile(candidate / source.name, "a") as apk:
         assert {name for name in apk.namelist() if re.fullmatch(r"classes\d*\.dex", name)} == {
             "classes.dex", "classes2.dex",
         }
-        apk.writestr("classes3.dex", (dex / "classes.dex").read_bytes())
+        apk.writestr("classes3.dex", extra_dex.read_bytes())
 
 
 if __name__ == "__main__":
