@@ -3,9 +3,13 @@
 import argparse
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 from struct import unpack_from
+import subprocess
+import tempfile
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -39,6 +43,35 @@ def dex_defines(dex, descriptor):
         if dex[start:dex.index(b"\x00", start)] == descriptor:
             return True
     return False
+
+
+def check_dex_classes(outer, member, descriptors):
+    with ZipFile(BytesIO(outer.read(member))) as jar:
+        dexes = [jar.read(name) for name in jar.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
+        assert dexes, member
+        for descriptor in descriptors:
+            assert any(dex_defines(dex, descriptor) for dex in dexes), (member, descriptor)
+
+
+def check_resolver_resources(outer, member, scratch):
+    aapt2 = Path(__file__).resolve().parents[5] / "out/host/linux-x86/bin/aapt2"
+    with tempfile.TemporaryDirectory(prefix="resolver-resources-", dir=scratch) as folder:
+        apk = Path(folder) / "framework-res.apk"
+        with outer.open(member) as source, apk.open("wb") as destination:
+            shutil.copyfileobj(source, destination)
+        resources = subprocess.check_output([aapt2, "dump", "resources", apk], text=True)
+    names = set(re.findall(r"^    resource 0x[0-9a-f]+ (\S+)", resources, re.MULTILINE))
+    required = {
+        "style/Theme.SosGalleryResolver",
+        "style/Theme.SosGalleryResolverPanel",
+        "array/r2_gallery_resolver_social_apps",
+        "drawable/r2_gallery_resolver_clone_badge",
+        "string/r2_gallery_resolver_choose_activity",
+        "string/r2_gallery_resolver_no_applications",
+        "string/r2_gallery_resolver_which_application",
+        "string/r2_gallery_resolver_which_home_application",
+    }
+    assert required <= names, (member, sorted(required - names))
 
 
 def main():
@@ -76,14 +109,27 @@ def main():
             (resources, "r2-framework-smartisanos-res.apk", False),
         ):
             read_package(package, name, args.release_inputs / source, core_only)
-        with ZipFile(BytesIO(package.read(library))) as shared:
-            dexes = [shared.read(name) for name in shared.namelist()
-                     if re.fullmatch(r"classes\d*\.dex", name)]
-            for descriptor in (b"Lsmartisanos/api/IntentSmt;",
-                               b"Lsmartisanos/view/animation/TweenInterpolator;",
-                               b"Lsmartisanos/api/TextViewSmt;",
-                               b"Lsmartisanos/app/ResolverDialog;"):
-                assert any(dex_defines(dex, descriptor) for dex in dexes), descriptor
+        check_dex_classes(package, library, (
+            b"Lsmartisanos/api/IntentSmt;",
+            b"Lsmartisanos/api/StockIntentExtras;",
+            b"Lsmartisanos/view/animation/TweenInterpolator;",
+            b"Lsmartisanos/api/TextViewSmt;",
+            b"Lsmartisanos/app/ResolverDialog;",
+            b"Lsmartisanos/app/RevoneResolverDialog;",
+            b"Lsmartisanos/app/StockResolverProfiles;",
+            b"Lsmartisanos/util/ResolverCloneBadge;",
+        ))
+        framework = "SYSTEM/framework/framework.jar"
+        services = "SYSTEM/framework/services.jar"
+        framework_res = "SYSTEM/framework/framework-res.apk"
+        check_dex_classes(package, framework, (
+            b"Landroid/app/SmartisanDisplayMode;",
+            b"Landroid/app/SmartisanResolverHistory;",
+            b"Landroid/app/SmartisanResolverRecommendations;",
+        ))
+        check_dex_classes(package, services, (b"Lcom/android/server/pm/SmartisanShareRecommendations;",))
+        check_resolver_resources(package, framework_res,
+                                 os.environ.get("R1_BUILD_SCRATCH", args.target_files.parent))
         library_xml = installed(*(f"{p}/etc/permissions/r2-foundation-smartisanos.folder.xml"
                                   for p in ext))
         defaults = installed(*(f"{p}/etc/default-permissions/r2-foundation-recorder-default-permissions.xml"
@@ -99,6 +145,7 @@ def main():
     print(json.dumps({"product": "sos_trident", "device": "trident",
                       "ab_partitions": sorted(partitions),
                       "verified_members": [gallery, recorder, library, resources,
+                                           framework, services, framework_res,
                                            library_xml, defaults]}, indent=2))
 
 
