@@ -1,0 +1,56 @@
+--- a/src/com/android/providers/media/MediaProvider.java
++++ b/src/com/android/providers/media/MediaProvider.java
+@@ -6457,7 +6457,18 @@
+                 // fall-through
+             case FILES: {
+                 qb.setTables("files");
+-                qb.setProjectionMap(getProjectionMap(Files.FileColumns.class));
++                final ArrayMap<String, String> projectionMap =
++                        getProjectionMap(Files.FileColumns.class);
++                if (isCallingR2Gallery()) {
++                    // The R2 recycle bin queries images and videos together. This column
++                    // already exists in the files table and in the typed media APIs.
++                    final ArrayMap<String, String> galleryProjection = new ArrayMap<>(projectionMap);
++                    galleryProjection.put(Video.VideoColumns.IS_PRIVATE,
++                            Video.VideoColumns.IS_PRIVATE);
++                    qb.setProjectionMap(galleryProjection);
++                } else {
++                    qb.setProjectionMap(projectionMap);
++                }
+
+                 appendWhereStandaloneFilter(qb, new String[] {
+                         AudioColumns.ARTIST_KEY, AudioColumns.ALBUM_KEY, AudioColumns.TITLE_KEY
+@@ -8671,7 +8682,10 @@
+                 // apps, since any edits here don't reflect the metadata on
+                 // disk, and they'd be overwritten during a rescan.
+                 for (String column : new ArraySet<>(initialValues.keySet())) {
+-                    if (sMutableColumns.contains(column)) {
++                    if (sMutableColumns.contains(column)
++                            || (Video.VideoColumns.IS_PRIVATE.equals(column)
++                                    && (match == FILES || match == FILES_ID)
++                                    && isCallingR2Gallery())) {
+                         // Mutation normally allowed
+                     } else if (isPending.get()) {
+                         // Mutation relaxed while pending
+@@ -12167,6 +12181,21 @@
+         return mPickerSyncController;
+     }
+
++    private boolean isCallingR2Gallery() {
++        final LocalCallingIdentity caller = mCallingIdentity.get();
++        final String packageName = caller.getPackageName();
++        if (!"com.android.gallery3d".equals(packageName)) {
++            return false;
++        }
++        try {
++            final ApplicationInfo app = mUserCache.getContextForUser(caller.getUser())
++                    .getPackageManager().getApplicationInfo(packageName, 0);
++            return app.uid == caller.uid && (app.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
++        } catch (NameNotFoundException e) {
++            return false;
++        }
++    }
++
+     private boolean isCallingPackageSystemGallery() {
+         if (mCallingIdentity.get().hasPermission(PERMISSION_IS_SYSTEM_GALLERY)) {
+             if (isCallingPackageRequestingLegacy()) {

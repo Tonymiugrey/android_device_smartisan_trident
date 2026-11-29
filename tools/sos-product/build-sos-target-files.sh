@@ -80,6 +80,7 @@ fi
 for patch in "$inputs/frameworks-base/"*.patch; do
     apply_patch frameworks/base "$patch"
 done
+apply_patch packages/providers/MediaProvider "$inputs/gallery-recycle-media-provider.patch"
 for ids in "$inputs/frameworks-base/"*.txt; do
     copy_changed "$ids" "frameworks/base/core/res/${ids##*/}"
 done

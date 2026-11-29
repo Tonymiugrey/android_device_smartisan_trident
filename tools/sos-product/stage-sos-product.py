@@ -113,6 +113,11 @@ for patch in patch_series:
             path.write_bytes(subprocess.check_output(["git", "-C", base, "show", f"HEAD:{name}"]))
 subprocess.run(["git", "apply", "--check", *patch_series], cwd=baseline, check=True)
 
+media_provider_patch = gallery_patches / "gallery-recycle-media-provider.patch"
+subprocess.run(["git", "apply", "--check", media_provider_patch],
+               cwd=checkout / "packages/providers/MediaProvider", check=True)
+copyfile(media_provider_patch, artifacts / media_provider_patch.name)
+
 kati = checkout / "prebuilts/build-tools/linux-x86/bin/ckati"
 graph = subprocess.check_output([kati, "-f", recipe / "check-sos-product.mk",
                                  f"CANDIDATE={product}", *lineage_graph, "check"], text=True)
@@ -158,6 +163,7 @@ report = {
                                   else "trident-board-sos.patch"),
     "product_install_path": "device/smartisan/trident-foundation",
     "frameworks_base_inputs": sorted(path.name for path in patches.iterdir()),
+    "media_provider_input": media_provider_patch.name,
     "release_prebuilts_sha256": prebuilts,
     "task_transition": {
         "overlay": str(transition),
