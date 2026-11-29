@@ -390,6 +390,16 @@ public class FileProvider {
                                     ("SettingsSmt",))["SettingsSmt"]
     assert select_methods(roundtrip.read_text(), getters) == settings_code
 
+    video_preview = "com/android/gallery3d/videoeditor/VideoTexturePlayer.smali"
+    video_player = "com/smartisan/gallery/ui/MediaPlayerWrapper.smali"
+
+    def use_public_media_volume(path, player, level, calls):
+        code = path.read_text()
+        old = f"invoke-virtual {{{player}, {level}}}, Landroid/media/MediaPlayer;->setVolume(F)V"
+        new = f"invoke-virtual {{{player}, {level}, {level}}}, Landroid/media/MediaPlayer;->setVolume(FF)V"
+        assert code.count(old) == calls
+        path.write_text(code.replace(old, new))
+
     def patch(tree):
         startup = "c/c/b/e/a.smali"
         old_handler = """    new-instance v0, Lc/c/b/e/a$a;
@@ -428,6 +438,7 @@ public class FileProvider {
         # Providers can start the process in the background. The original
         # Gallery.onResume already requests this same local MediaStore sync.
         edit(tree / gallery_app, "initialize()V", lambda body: replace_once(body, local_sync, ""))
+        use_public_media_volume(tree / video_preview, "p1", "p2", 1)
         old = """    const-string v1, "android.intent.extra.STREAM"
 
     .line 5
@@ -445,7 +456,8 @@ public class FileProvider {
 
     editor = work / "editor"
     editor.mkdir()
-    changed = {owner, "c/c/b/e/a.smali", "b/a/a/a/k.smali", "com/android/gallery3d/app/GalleryAppImpl.smali"}
+    changed = {owner, "c/c/b/e/a.smali", "b/a/a/a/k.smali", "com/android/gallery3d/app/GalleryAppImpl.smali",
+               video_preview}
     prepare(manifest_base, manifest_digest, patch, changed, editor, output,
             smali_digest=canonical_smali_digest)
     editor_apk = editor / source.name
@@ -453,8 +465,11 @@ public class FileProvider {
         editor_digest = file_digest(stream, "sha256").hexdigest()
     display_util = "c/j/b/f/b/b.smali"
     gallery_utils = "com/smartisan/gallery/util/GalleryUtils.smali"
+    accessibility_view = "com/smartisan/gallery/app/AccessibilityView.smali"
+    accessibility_helper = "com/smartisan/gallery/app/AccessibilityView$GalleryAccessibilityHelper.smali"
+    media_receiver = "com/smartisanos/picture/service/ServiceReceiver.smali"
 
-    def adapt_display(tree):
+    def adapt_gallery_runtime(tree):
         old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
         new = """    invoke-static {p0}, Lc/j/b/f/b/b;->a(Landroid/content/Context;)Landroid/view/Display;
 
@@ -501,7 +516,77 @@ public class FileProvider {
 
         edit(tree / gallery_utils, "getStatusBarHeight(Landroid/app/Activity;)I", height)
 
-    prepare(editor_apk, editor_digest, adapt_display, {display_util, gallery_utils}, candidate,
+        platform_helper = "Lcom/android/internal/widget/ExploreByTouchHelper;"
+        compat_helper = "Landroidx/customview/widget/ExploreByTouchHelper;"
+        path = tree / accessibility_view
+        code = replace_once(path.read_text(), platform_helper, compat_helper)
+        path.write_text(replace_once(
+            code, "invoke-virtual {p0, p1}, Landroid/view/View;->setAccessibilityDelegate(Landroid/view/View$AccessibilityDelegate;)V",
+            "invoke-static {p0, p1}, Landroidx/core/view/ViewCompat;->setAccessibilityDelegate(Landroid/view/View;Landroidx/core/view/AccessibilityDelegateCompat;)V",
+        ))
+
+        path = tree / accessibility_helper
+        code = path.read_text()
+        assert code.count(platform_helper) == 2
+        path.write_text(code.replace(platform_helper, compat_helper))
+
+        def visible_nodes(body):
+            body = replace_once(body, "(Landroid/util/IntArray;)V", "(Ljava/util/List;)V")
+            body = replace_once(body, ".registers 5", ".registers 6")
+            for register, count in (("v0", 1), ("v1", 2)):
+                before = f"    invoke-virtual {{p1, {register}}}, Landroid/util/IntArray;->add(I)V"
+                assert body.count(before) == count
+                body = body.replace(before, f"""    invoke-static {{{register}}}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v3
+
+    invoke-interface {{p1, v3}}, Ljava/util/List;->add(Ljava/lang/Object;)Z""")
+            return body
+
+        edit(path, "getVisibleVirtualViews(Landroid/util/IntArray;)V", visible_nodes)
+        edit(path, "onPopulateNodeForVirtualView(ILandroid/view/accessibility/AccessibilityNodeInfo;)V",
+             lambda body: body.replace("Landroid/view/accessibility/AccessibilityNodeInfo;",
+                                       "Landroidx/core/view/accessibility/AccessibilityNodeInfoCompat;"))
+
+        def local_media_mount(body):
+            # The receiver already runs in the original database service process.
+            # In local mode both mount actions only drop this in-memory cache.
+            return replace_once(body, "    :cond_13\n", """    :cond_13
+    invoke-virtual {v0}, Landroid/content/Intent;->getAction()Ljava/lang/String;
+
+    move-result-object p2
+
+    const-string p0, "android.intent.action.MEDIA_MOUNTED"
+
+    invoke-virtual {p0, p2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result p0
+
+    if-nez p0, :clear_media_cache
+
+    const-string p0, "android.intent.action.MEDIA_UNMOUNTED"
+
+    invoke-virtual {p0, p2}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result p0
+
+    if-eqz p0, :start_database_service
+
+    :clear_media_cache
+    invoke-static {}, Lcom/smartisan/gallery/util/ExternalMediaSetUtils;->clear()V
+
+    return-void
+
+    :start_database_service
+""")
+
+        edit(tree / media_receiver, "onReceive(Landroid/content/Context;Landroid/content/Intent;)V",
+             local_media_mount)
+        use_public_media_volume(tree / video_player, "p1", "v0", 2)
+
+    runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
+                       media_receiver, video_player}
+    prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
             work, dex_entry="classes2.dex", smali_digest=canonical_smali_digest)
     # The first stock DEX already uses every field index. Load the additions in
     # their own DEX with the same app class loader, keeping stock classes in place.
