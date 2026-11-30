@@ -25,6 +25,26 @@ DISPLAY_UTIL = Path("com/smartisan/gallery/tool/b/k.smali")
 OLD_DISPLAY_API = "Landroid/app/SmtPCUtils;->isValidExtDisplayId(Landroid/content/Context;)Z"
 DISPLAY_API = "Landroid/app/SmartisanDisplayMode;->isValidExtDisplayId(Landroid/content/Context;)Z"
 EDITOR_APP = Path("com/android/gallery3d/photoeditor/R1EditorApp.smali")
+EDITOR_ACTIVITY = Path("com/android/gallery3d/photoeditor/PhotoEditor3.smali")
+EDITOR_CREATE = "    invoke-super {p0, p1}, Lcom/android/gallery3d/photoeditor/PhotoEditor2;->onCreate(Landroid/os/Bundle;)V"
+NO_WINDOW_TITLE = """    const/4 v0, 0x1
+
+    invoke-virtual {p0, v0}, Landroid/app/Activity;->requestWindowFeature(I)Z
+
+"""
+SCOPED_EDITOR = Path("com/android/gallery3d/photoeditor/R1ScopedEditor.smali")
+ORIGINAL_DECODE = "    invoke-static {v0}, Landroid/graphics/BitmapFactory;->decodeStream(Ljava/io/InputStream;)Landroid/graphics/Bitmap;"
+MUTABLE_DECODE = """    new-instance v2, Landroid/graphics/BitmapFactory$Options;
+
+    invoke-direct {v2}, Landroid/graphics/BitmapFactory$Options;-><init>()V
+
+    const/4 v3, 0x1
+
+    iput-boolean v3, v2, Landroid/graphics/BitmapFactory$Options;->inMutable:Z
+
+    const/4 v3, 0x0
+
+    invoke-static {v0, v3, v2}, Landroid/graphics/BitmapFactory;->decodeStream(Ljava/io/InputStream;Landroid/graphics/Rect;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;"""
 EDITOR_INIT = """
 .method public onConfigurationChanged(Landroid/content/res/Configuration;)V
     .registers 2
@@ -88,17 +108,29 @@ def main():
             if source == DISPLAY_UTIL:
                 assert original.count(OLD_DISPLAY_API) == 1
                 patched = original.replace(OLD_DISPLAY_API, DISPLAY_API)
+                # Keep the stock title bar uncovered by Android 15's ActionBar.
+                extra, previous, replacement = EDITOR_ACTIVITY, EDITOR_CREATE, NO_WINDOW_TITLE + EDITOR_CREATE
             else:
                 assert " onCreate()V\n" not in original and " onConfigurationChanged(" not in original
                 # Reuse the same initialization called by the original Gallery Application.
                 patched = original + EDITOR_INIT
+                # The stock filter stack paints its tiles into the original in place.
+                extra, previous, replacement = SCOPED_EDITOR, ORIGINAL_DECODE, MUTABLE_DECODE
             path.write_text(patched)
+            extra_path = tree / extra
+            extra_source = extra_path.read_text()
+            assert extra_source.count(previous) == 1
+            extra_path.write_text(extra_source.replace(previous, replacement))
             subprocess.run([*java_options, smali / "smali.jar", "a", "-a", "35", "-j", "2",
                             tree, "-o", patched_dex], check=True)
             descriptor = f"L{source.with_suffix('').as_posix()};"
             subprocess.run([*java_options, smali / "baksmali.jar", "d", "-a", "35", "-j", "2",
                             "--classes", descriptor, patched_dex, "-o", readback], check=True)
             assert (readback / source).read_text() == patched
+            extra_descriptor = f"L{extra.with_suffix('').as_posix()};"
+            subprocess.run([*java_options, smali / "baksmali.jar", "d", "-a", "35", "-j", "2",
+                            "--classes", extra_descriptor, patched_dex, "-o", readback], check=True)
+            assert replacement in (readback / extra).read_text()
             modified[name] = patched_dex.read_bytes()
 
         raw = work / "editor-unsigned.apk"
