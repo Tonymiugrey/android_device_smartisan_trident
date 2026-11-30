@@ -65,6 +65,45 @@ def check_dex_classes(outer, member, descriptors):
             assert any(dex_defines(dex, descriptor) for dex in dexes), (member, descriptor)
 
 
+def check_screencast(outer, recorder, framework, services, scratch):
+    checkout = Path(__file__).resolve().parents[5]
+    java = checkout / "prebuilts/jdk/jdk21/linux-x86/bin/java"
+    baksmali = checkout / "prebuilts/extract-tools/common/smali/baksmali.jar"
+    manager = "android/media/projection/MediaProjectionManager"
+    binder = "com/android/server/media/projection/MediaProjectionManagerService$BinderService"
+    projection = "com/smartisanos/screenrecorder/a15/DarwinPhoneProjection"
+    checks = (
+        (recorder, projection, "request(Landroid/app/Activity;)Landroid/content/Intent;",
+         (f"L{manager};->createSmartisanRecorderResult",)),
+        (framework, manager, "createSmartisanRecorderResult(Landroid/app/Activity;)Landroid/content/Intent;",
+         ("IMediaProjectionManager;->createSmartisanRecorderProjection",)),
+        (services, binder,
+         "createSmartisanRecorderProjection(Landroid/os/IBinder;)Landroid/media/projection/IMediaProjection;",
+         ("Binder;->getCallingUid", "ApplicationInfo;->isSystemApp", "ApplicationInfo;->isSystemExt",
+          "DevicePolicyCache;->isScreenCaptureAllowed", "getTopVisibleActivities",
+          "limitToSmartisanRecorder")),
+    )
+    with tempfile.TemporaryDirectory(prefix="screencast-", dir=scratch) as folder:
+        work = Path(folder)
+        dex_path = work / "readback.dex"
+        for member, class_name, method, markers in checks:
+            descriptor = f"L{class_name};"
+            with ZipFile(BytesIO(outer.read(member))) as package:
+                dexes = (package.read(name) for name in package.namelist()
+                         if re.fullmatch(r"classes\d*\.dex", name))
+                matches = [dex for dex in dexes if dex_defines(dex, descriptor.encode())]
+                assert len(matches) == 1, (member, descriptor)
+                dex_path.write_bytes(matches[0])
+            subprocess.run([java, "-jar", baksmali, "d", "-a", "35", "-j", "2",
+                            "--classes", descriptor, "-o", work, dex_path], check=True)
+            source = work / f"{class_name}.smali"
+            body = re.search(r"(?ms)^\.method [^\n]* " + re.escape(method)
+                             + r"\n(.*?)^\.end method$", source.read_text())
+            assert body is not None, (member, method)
+            for marker in markers:
+                assert marker in body[1], (member, method, marker)
+
+
 def resource_ids(aapt2, apk):
     resources = subprocess.check_output([aapt2, "dump", "resources", apk], text=True)
     return {name: resource_id for resource_id, name in re.findall(
@@ -142,6 +181,8 @@ def main():
                         help="framework-res.apk used to assemble the resolver JAR")
     parser.add_argument("--require-recorder-audio", action="store_true",
                         help="require the stock recorder settings and audio implementation")
+    parser.add_argument("--require-screencast", action="store_true",
+                        help="require the paired system recorder APK and ScreenCast framework")
     args = parser.parse_args()
     with ZipFile(args.target_files) as package:
         names = set(package.namelist())
@@ -221,6 +262,8 @@ def main():
             verified.append(overlay)
         if args.require_recorder_audio:
             check_recorder_audio(package, recorder, scratch)
+        if args.require_screencast:
+            check_screencast(package, recorder, framework, services, scratch)
         library_xml = installed(*(f"{p}/etc/permissions/r2-foundation-smartisanos.folder.xml"
                                   for p in ext))
         defaults = installed(*(f"{p}/etc/default-permissions/r2-foundation-recorder-default-permissions.xml"
@@ -233,9 +276,12 @@ def main():
             "exception[@package='com.smartisanos.screenrecorder']/permission"
         ).attrib == {"name": "android.permission.POST_NOTIFICATIONS", "fixed": "false"}
 
-    print(json.dumps({"product": args.product, "device": "trident",
-                      "ab_partitions": sorted(partitions),
-                      "verified_members": verified + [library_xml, defaults]}, indent=2))
+    report = {"product": args.product, "device": "trident",
+              "ab_partitions": sorted(partitions),
+              "verified_members": verified + [library_xml, defaults]}
+    if args.require_screencast:
+        report["screencast_verified"] = True
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
