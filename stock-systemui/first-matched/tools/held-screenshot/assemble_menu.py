@@ -70,26 +70,63 @@ def adapt_feedback(tree):
         ("    const/16 v5, 0x7e4\n", "    const/16 v5, 0x7f4\n"),
     ))
 
-    # Explicit XML padding on the Android 15 root otherwise overrides the stock nine-patch.
+    # The original R1 text layout adds 18 x 10 dp inside the nine-patch.
+    # Android 15's app icon shares that content area when it is visible.
     background = "    invoke-virtual {p1, p0}, Landroid/view/View;->setBackground(Landroid/graphics/drawable/Drawable;)V\n"
     edit_method(tree / TOAST_ARTWORK, "apply(Landroid/content/Context;Landroid/view/View;)V", (
         (background, background + """
     new-instance v1, Landroid/graphics/Rect;
     invoke-direct {v1}, Landroid/graphics/Rect;-><init>()V
     invoke-virtual {p0, v1}, Landroid/graphics/drawable/Drawable;->getPadding(Landroid/graphics/Rect;)Z
+
+    invoke-virtual {p1}, Landroid/view/View;->getResources()Landroid/content/res/Resources;
+    move-result-object v2
+    invoke-virtual {v2}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;
+    move-result-object v2
+    iget v2, v2, Landroid/util/DisplayMetrics;->density:F
+    const/high16 v3, 0x41900000    # 18.0f
+    mul-float/2addr v3, v2
+    invoke-static {v3}, Ljava/lang/Math;->round(F)I
+    move-result v3
+    const/high16 v4, 0x41200000    # 10.0f
+    mul-float/2addr v4, v2
+    invoke-static {v4}, Ljava/lang/Math;->round(F)I
+    move-result v4
+
+    const v2, 0x1020006
+    invoke-virtual {p1, v2}, Landroid/view/View;->findViewById(I)Landroid/view/View;
+    move-result-object v2
+    if-eqz v2, :r1_text_only
+    invoke-virtual {v2}, Landroid/view/View;->getVisibility()I
     move-result v2
-    if-eqz v2, :r1_toast_color
+    if-nez v2, :r1_text_only
+
+    const/4 v2, 0x0
+    invoke-virtual {v0, v2, v4, v2, v4}, Landroid/widget/TextView;->setPadding(IIII)V
+    iget v2, v1, Landroid/graphics/Rect;->left:I
+    add-int/2addr v2, v3
+    iget v4, v1, Landroid/graphics/Rect;->right:I
+    add-int/2addr v4, v3
+    iget v3, v1, Landroid/graphics/Rect;->top:I
+    iget p0, v1, Landroid/graphics/Rect;->bottom:I
+    invoke-virtual {p1, v2, v3, v4, p0}, Landroid/view/View;->setPadding(IIII)V
+    goto :r1_toast_font
+
+    :r1_text_only
+    invoke-virtual {v0, v3, v4, v3, v4}, Landroid/widget/TextView;->setPadding(IIII)V
+    const/16 v2, 0x11
+    invoke-virtual {v0, v2}, Landroid/widget/TextView;->setGravity(I)V
     iget v2, v1, Landroid/graphics/Rect;->left:I
     iget v3, v1, Landroid/graphics/Rect;->top:I
     iget v4, v1, Landroid/graphics/Rect;->right:I
     iget p0, v1, Landroid/graphics/Rect;->bottom:I
     invoke-virtual {p1, v2, v3, v4, p0}, Landroid/view/View;->setPadding(IIII)V
 
-    const/4 v1, 0x0
-    invoke-virtual {v0, v1, v1, v1, v1}, Landroid/widget/TextView;->setPadding(IIII)V
-
-    :r1_toast_color
+    :r1_toast_font
+    const/high16 v2, 0x41580000    # 13.5f
+    invoke-virtual {v0, v2}, Landroid/widget/TextView;->setTextSize(F)V
 """),
+        ("    const p0, -0xd6dadf\n", "    const p0, -0x6694c3\n"),
     ))
 
     # The original silent channel stays intact. Only its saved-video card uses the full template.
