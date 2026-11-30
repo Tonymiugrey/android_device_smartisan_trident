@@ -22,6 +22,9 @@ SYSTEM_UI = SCREENSHOT.parent
 TOAST_ARTWORK = SYSTEM_UI / "statusbar/r1toast/OriginalArtwork.smali"
 NOTIFICATION_INFLATER = SYSTEM_UI / "statusbar/notification/NotificationInflater.smali"
 NOTIFICATION_TASK = NOTIFICATION_INFLATER.with_name("NotificationInflater$AsyncInflationTask.smali")
+NOTIFICATION_WRAPPER = NOTIFICATION_INFLATER.with_name("NotificationHeaderViewWrapper.smali")
+NOTIFICATION_VIEW_WRAPPER = NOTIFICATION_INFLATER.with_name("NotificationViewWrapper.smali")
+NOTIFICATION_UTIL = SYSTEM_UI / "util/NotificationUtil.smali"
 METHOD = re.compile(r"(?ms)^\.method .*?^\.end method$")
 DEX = re.compile(r"classes(\d*)\.dex$")
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:RSA|SF|DSA|EC))", re.I)
@@ -174,6 +177,128 @@ def adapt_feedback(tree):
     ))
 
 
+def adapt_notification_icons(tree):
+    # The inflater already accepts standard templates from ordinary apps.
+    # Use the same scope when choosing their stock view wrapper.
+    edit_method(tree / NOTIFICATION_VIEW_WRAPPER,
+                "isR1PrivateStockTemplate(Landroid/view/View;Lcom/android/systemui/statusbar/ExpandableNotificationRow;)Z", (
+        ("""    invoke-virtual {v0}, Landroid/service/notification/StatusBarNotification;->getUid()I
+
+    move-result v1
+
+    invoke-static {v1}, Landroid/os/UserHandle;->getAppId(I)I
+
+    move-result v1
+
+    const/16 v2, 0x3e8
+
+    if-ne v1, v2, :cond_a2
+
+""", ""),
+    ))
+    wrapper = "Lcom/android/systemui/statusbar/notification/NotificationHeaderViewWrapper;"
+    utility = "Lcom/android/systemui/util/NotificationUtil;"
+    right_color = f"    iput v2, p0, {wrapper}->mRightIconColor:I\n"
+    # A rebound RemoteViews gets a new drawable even when the shade's theme stays the same.
+    return_from_resolve = "    .line 91\n    return-void"
+    edit_method(tree / NOTIFICATION_WRAPPER, "resolveHeaderViews()V", (
+        (right_color, right_color + f"""
+    iget-boolean v2, p0, {wrapper}->mDark:Z
+    if-nez v2, :r1_keep_doze_icon
+    iget-object v2, p0, {wrapper}->mNotificationHeader:Landroid/view/NotificationHeaderView;
+    invoke-static {{v2}}, {utility}->readHeaderIconColor(Landroid/view/View;)I
+    move-result v2
+    const/4 v3, 0x1
+    if-eq v2, v3, :r1_keep_doze_icon
+
+    const/4 v3, 0x0
+    iget-object v2, p0, {wrapper}->mIcon:Landroid/widget/ImageView;
+    invoke-direct {{p0, v2, v3}}, {wrapper}->updateIconColorFilter(Landroid/widget/ImageView;F)V
+    iget-object v2, p0, {wrapper}->mRightIcon:Landroid/widget/ImageView;
+    invoke-direct {{p0, v2, v3}}, {wrapper}->updateIconColorFilter(Landroid/widget/ImageView;F)V
+
+"""),
+        (return_from_resolve, "    .line 91\n    :r1_keep_doze_icon\n    return-void"),
+    ))
+
+    path = tree / NOTIFICATION_UTIL
+    # R2 uses this blue for the default and system-app primary glyphs.
+    # Keep the existing small-glyph palette and app-specified colors.
+    edit_method(path, "getOriginalIconColor(Landroid/content/Context;Ljava/lang/String;Landroid/view/NotificationHeaderView;[I)V", (
+        ("""    invoke-virtual {p0}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+
+    move-result-object v5
+
+    .line 151
+    const v6, 0x7f0c00c8
+
+    .line 150
+    invoke-virtual {v5, v6}, Landroid/content/res/Resources;->getColor(I)I
+
+    move-result v5
+""", """    const v5, -0xa3760e
+"""),
+    ))
+    source = path.read_text()
+    signature = "setIconColorFilter(Landroid/view/View;ILandroid/graphics/PorterDuff$Mode;Z)V"
+    previous = methods(source)[signature]
+    path.write_text(source.replace(previous, f""".method public static {signature}
+    .registers 9
+
+    instance-of v0, p0, Landroid/widget/ImageView;
+    if-eqz v0, :r1_return
+    move-object v0, p0
+    check-cast v0, Landroid/widget/ImageView;
+    invoke-virtual {{v0}}, Landroid/widget/ImageView;->getDrawable()Landroid/graphics/drawable/Drawable;
+    move-result-object v0
+    if-eqz v0, :r1_clear_chrome
+
+    if-nez p3, :r1_tint
+    invoke-static {{v0}}, Lcom/android/systemui/util/BitmapUtil;->isWhiteDrawable(Landroid/graphics/drawable/Drawable;)Z
+    move-result v1
+    if-eqz v1, :r1_clear_chrome
+
+    :r1_tint
+    invoke-virtual {{v0, p1, p2}}, Landroid/graphics/drawable/Drawable;->setColorFilter(ILandroid/graphics/PorterDuff$Mode;)V
+    invoke-virtual {{p0}}, Landroid/view/View;->getId()I
+    move-result v1
+    const v2, 0x1020006
+    if-ne v1, v2, :r1_return
+    invoke-virtual {{p0}}, Landroid/view/View;->getResources()Landroid/content/res/Resources;
+    move-result-object v1
+    const-string v2, "smartisan_notification_icon_bg"
+    const-string v3, "drawable"
+    const-string v4, "android"
+    invoke-virtual {{v1, v2, v3, v4}}, Landroid/content/res/Resources;->getIdentifier(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I
+    move-result v2
+    if-eqz v2, :r1_return
+    invoke-virtual {{p0, v2}}, Landroid/view/View;->setBackgroundResource(I)V
+    invoke-virtual {{v1}}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;
+    move-result-object v1
+    iget v1, v1, Landroid/util/DisplayMetrics;->density:F
+    const/high16 v2, 0x41200000    # 10.0f
+    mul-float/2addr v1, v2
+    invoke-static {{v1}}, Ljava/lang/Math;->round(F)I
+    move-result v1
+    invoke-virtual {{p0, v1, v1, v1, v1}}, Landroid/view/View;->setPadding(IIII)V
+    return-void
+
+    :r1_clear_chrome
+    if-eqz v0, :r1_reset_chrome
+    invoke-virtual {{v0}}, Landroid/graphics/drawable/Drawable;->clearColorFilter()V
+    :r1_reset_chrome
+    invoke-virtual {{p0}}, Landroid/view/View;->getId()I
+    move-result v1
+    const v2, 0x1020006
+    if-ne v1, v2, :r1_return
+    const/4 v1, 0x0
+    invoke-virtual {{p0, v1}}, Landroid/view/View;->setBackgroundResource(I)V
+    invoke-virtual {{p0, v1, v1, v1, v1}}, Landroid/view/View;->setPadding(IIII)V
+    :r1_return
+    return-void
+.end method""", 1))
+
+
 def normalized(source):
     source = re.sub(r"(?m)^(\.field .*:[ZBCSI]) = (?:false|0x0[st]?|0t)$", r"\1", source)
     source = source.replace("const-string/jumbo ", "const-string ")
@@ -290,6 +415,7 @@ def build_primary(checkout, apk, work):
     for name in ("GlobalScreenshot.smali", "R1CropSurface.smali"):
         copyfile(menu / name, tree / SCREENSHOT / name)
     adapt_feedback(tree)
+    adapt_notification_icons(tree)
     for name, previous in originals.items():
         current = methods((tree / SCREENSHOT / name).read_text())
         assert previous.keys() <= current.keys(), name
@@ -300,7 +426,8 @@ def build_primary(checkout, apk, work):
     readback = work / "primary-readback"
     run(*command, tools / "baksmali.jar", "d", "-a", "35", "-j", "2", after, "-o", readback)
     changed = {SCREENSHOT / p for p in (*REVIEW_CLASSES, "GlobalScreenshot.smali", "R1CropSurface.smali", PREPARED)}
-    changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER, NOTIFICATION_TASK))
+    changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER, NOTIFICATION_TASK,
+                    NOTIFICATION_WRAPPER, NOTIFICATION_VIEW_WRAPPER, NOTIFICATION_UTIL))
     assert set(original) | changed == {p.relative_to(readback) for p in readback.rglob("*.smali")}
     for path in original.keys() - changed:
         emitted = readback / path
