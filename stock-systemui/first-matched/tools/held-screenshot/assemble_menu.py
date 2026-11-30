@@ -20,7 +20,8 @@ BASE = "9e86a32b530cd809d1c14aec387a1143ec9dd4b5482478d16ae2e9d6f41757ab"
 SCREENSHOT = Path("com/android/systemui/screenshot")
 SYSTEM_UI = SCREENSHOT.parent
 TOAST_ARTWORK = SYSTEM_UI / "statusbar/r1toast/OriginalArtwork.smali"
-NOTIFICATION_INFLATER = SYSTEM_UI / "statusbar/notification/NotificationInflater$AsyncInflationTask.smali"
+NOTIFICATION_INFLATER = SYSTEM_UI / "statusbar/notification/NotificationInflater.smali"
+NOTIFICATION_TASK = NOTIFICATION_INFLATER.with_name("NotificationInflater$AsyncInflationTask.smali")
 METHOD = re.compile(r"(?ms)^\.method .*?^\.end method$")
 DEX = re.compile(r"classes(\d*)\.dex$")
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:RSA|SF|DSA|EC))", re.I)
@@ -94,7 +95,7 @@ def adapt_feedback(tree):
     # The original silent channel stays intact. Only its saved-video card uses the full template.
     priority = ("    iget-boolean v2, p0, Lcom/android/systemui/statusbar/notification/"
                 "NotificationInflater$AsyncInflationTask;->mIsLowPriority:Z\n")
-    edit_method(tree / NOTIFICATION_INFLATER,
+    edit_method(tree / NOTIFICATION_TASK,
                 "doInBackground([Ljava/lang/Void;)Lcom/android/systemui/statusbar/notification/NotificationInflater$InflationProgress;", (
         (priority, priority + """
     if-eqz v2, :r1_keep_priority
@@ -114,6 +115,25 @@ def adapt_feedback(tree):
 
     :r1_keep_priority
 """),
+    ))
+
+    # Recognize framework-generated standard text templates from all apps.
+    # The stock templates, style and custom-view checks below remain in effect.
+    edit_method(tree / NOTIFICATION_INFLATER,
+                "isR1CoreTextRemoteView(Landroid/widget/RemoteViews;Landroid/service/notification/StatusBarNotification;)Z", (
+        ("""    invoke-virtual {p1}, Landroid/service/notification/StatusBarNotification;->getUid()I
+
+    move-result v0
+
+    invoke-static {v0}, Landroid/os/UserHandle;->getAppId(I)I
+
+    move-result v0
+
+    const/16 v1, 0x3e8
+
+    if-ne v0, v1, :cond_55
+
+""", ""),
     ))
 
 
@@ -243,7 +263,7 @@ def build_primary(checkout, apk, work):
     readback = work / "primary-readback"
     run(*command, tools / "baksmali.jar", "d", "-a", "35", "-j", "2", after, "-o", readback)
     changed = {SCREENSHOT / p for p in (*REVIEW_CLASSES, "GlobalScreenshot.smali", "R1CropSurface.smali", PREPARED)}
-    changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER))
+    changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER, NOTIFICATION_TASK))
     assert set(original) | changed == {p.relative_to(readback) for p in readback.rglob("*.smali")}
     for path in original.keys() - changed:
         emitted = readback / path
