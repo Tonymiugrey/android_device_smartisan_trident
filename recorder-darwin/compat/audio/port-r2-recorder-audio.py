@@ -31,6 +31,7 @@ TITLE_WINDOW = SETTINGS_ENTRY.parent / "ui/ExtTitleWindow.smali"
 SOUND_SETTINGS = Path(PACKAGE.replace(".", "/") + "/SettingConstant.smali")
 BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
 CAPTURE_ENTRY = BRIDGE / "DarwinConsentActivity.smali"
+SAVED_NOTICE = BRIDGE / "DarwinR2SavedNotice.smali"
 PHONE_PROFILE = BRIDGE / "DarwinPhoneProfile.smali"
 PHONE_ENTRY = BRIDGE / "DarwinStockPhoneEntry.smali"
 PHONE_WINDOW = BRIDGE / "DarwinPhoneWindow.smali"
@@ -195,8 +196,32 @@ def adapt_settings(tree):
 
 def restore_stock_recording_controls(tree):
     manager = f"L{SETTINGS_ENTRY.with_suffix('')};"
+    handler = f"L{SETTINGS_HANDLER.with_suffix('')};"
     ui = TITLE_WINDOW.parent
     title = f"L{TITLE_WINDOW.with_suffix('')};"
+    # Keep the factory brush and camera messages on the admitted handset panel.
+    edit(tree / SETTINGS_HANDLER, "handleMessage(Landroid/os/Message;)V",
+         lambda code: replace_once(code, """    const/16 v1, 0x2
+
+    if-eq v0, v1, :cond_134
+
+    const/16 v1, 0x3
+
+    if-eq v0, v1, :cond_134""", f"""    const/16 v1, 0x2
+
+    if-eq v0, v1, :check_phone_controls
+
+    const/16 v1, 0x3
+
+    if-ne v0, v1, :remaining_message_checks
+
+    :check_phone_controls
+    iget-object v1, p0, {handler}->this$0:{manager}
+    invoke-virtual {{v1}}, {manager}->r1FrontOwnerVisible()Z
+    move-result v1
+    if-eqz v1, :cond_134
+
+    :remaining_message_checks"""))
     paint = f"L{ui}/ExtPaintWindow;"
     floating = f"L{ui}/ExtFloatingWindow;"
     role = f"L{SURFACE_ROLE.with_suffix('')};"
@@ -254,6 +279,19 @@ def restore_stock_recording_controls(tree):
     )
     edit(tree / TITLE_WINDOW, "initRedLayout(Landroid/view/ViewGroup;)V",
          lambda code: replace_once(code, disabled_recording_controls, ""))
+    # This product does not initialize the factory analytics cache in the recording service.
+    tracker = f"L{BRIDGE.parent}/Tracker;"
+    edit(tree / SETTINGS_ENTRY, "brushButtonClicked(ZI)V",
+         lambda code: replace_once(code, f"""    .line 495
+    invoke-static {{}}, {tracker}->getInstance(){tracker}
+
+    move-result-object p2
+
+    const-string v0, "A240004"
+
+    invoke-virtual {{p2, v0}}, {tracker}->onEvent(Ljava/lang/String;)V
+
+""", ""))
     edit(tree / SETTINGS_ENTRY, "brushButtonClicked(ZI)V",
          lambda code: replace_once(code, "    .registers 5\n", f"""    .registers 5
 
@@ -439,6 +477,26 @@ def is_bridge(file):
         file.parent == BRIDGE and file.stem.split("$", 1)[0] in BRIDGE_NAMES)
 
 
+def adapt_saved_notice(tree):
+    # The immutable activity intent opens only the saved clip after the user taps the notice.
+    pending_intent = ("Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;I"
+                      "Landroid/content/Intent;I")
+    edit(tree / SAVED_NOTICE,
+         "post(Landroid/content/Context;Landroid/net/Uri;)V",
+         lambda code: replace_once(code,
+             f"    invoke-static {{p0, v7, v6, v8}}, {pending_intent})Landroid/app/PendingIntent;",
+             f"""    invoke-static {{}}, Landroid/app/ActivityOptions;->makeBasic()Landroid/app/ActivityOptions;
+    move-result-object v0
+
+    # ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+    const/4 v1, 0x1
+    invoke-virtual {{v0, v1}}, Landroid/app/ActivityOptions;->setPendingIntentCreatorBackgroundActivityStartMode(I)Landroid/app/ActivityOptions;
+    invoke-virtual {{v0}}, Landroid/app/ActivityOptions;->toBundle()Landroid/os/Bundle;
+    move-result-object v0
+
+    invoke-static {{p0, v7, v6, v8, v0}}, {pending_intent}Landroid/os/Bundle;)Landroid/app/PendingIntent;"""))
+
+
 def replace_bridge(apk, work, destination):
     imported = compile_bridge(work)
     with ZipFile(apk) as source:
@@ -460,6 +518,7 @@ def replace_bridge(apk, work, destination):
         adapt_settings(tree)
         restore_stock_recording_controls(tree)
         adapt_capture_entry(tree)
+        adapt_saved_notice(tree)
         # A launcher tap can reopen the idle stock panel hidden by its settings page.
         edit(tree / PHONE_ENTRY, "alreadyOwned(Landroid/app/Service;I)Z",
              lambda code: replace_once(code, "    :cond_c\n    const/4 p0, 0x2", f"""    :cond_c
@@ -492,7 +551,7 @@ def replace_bridge(apk, work, destination):
                 if original[p] != actual[p]} == {
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
             Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, SOUND_SETTINGS, TITLE_WINDOW,
-            CAPTURE_ENTRY, PHONE_PROFILE, PHONE_ENTRY, PHONE_WINDOW, SURFACE_ROLE,
+            CAPTURE_ENTRY, SAVED_NOTICE, PHONE_PROFILE, PHONE_ENTRY, PHONE_WINDOW, SURFACE_ROLE,
         } | STOCK_ACTIVITIES.keys()
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:
