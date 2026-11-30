@@ -30,6 +30,7 @@ SCREENSHOT_TILE = SYSTEM_UI / "qs/tiles/ScreenshotTile.smali"
 SCREENSHOT_TILE_RELEASE = SCREENSHOT_TILE.with_name("ScreenshotTile$2.smali")
 SHORT_SCREENSHOT_VISUAL = SCREENSHOT / "r1standard/R1ShortSavedVisual.smali"
 SAVED_SCREENSHOT_PREVIEW = SCREENSHOT / "r1standard/R1LegacySavedPreview$Slot.smali"
+EDITOR_PROVIDER = SCREENSHOT / "r1port/SosEditProvider.smali"
 METHOD = re.compile(r"(?ms)^\.method .*?^\.end method$")
 DEX = re.compile(r"classes(\d*)\.dex$")
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:RSA|SF|DSA|EC))", re.I)
@@ -68,6 +69,25 @@ def edit_method(path, method, replacements):
         assert current.count(before) == 1, (path, method, before)
         current = current.replace(before, after, 1)
     path.write_text(source.replace(previous, current, 1))
+
+
+def adapt_editor_transport(tree):
+    # Opening a FUSE proxy can synchronously call onGetSize on the IO thread.
+    # That callback takes the session monitor to revalidate the URI grant.
+    proxy = ("    invoke-direct {p0, v0, p1, v2, v1}, Lcom/android/systemui/screenshot/r1port/"
+             "SosEditProvider;->proxy(Lcom/android/systemui/screenshot/r1port/"
+             "EditorSessions$Entry;Landroid/net/Uri;IZ)Landroid/os/ParcelFileDescriptor;\n")
+    return_descriptor = "\n    move-result-object p1\n\n    monitor-exit v3\n\n    return-object p1\n"
+    release_session = "    monitor-exit v3\n\n    goto :r1_open_proxy\n"
+    end = "    :cond_c4\n    new-instance p1, Ljava/io/FileNotFoundException;\n\n    invoke-direct {p1}, Ljava/io/FileNotFoundException;-><init>()V\n\n    throw p1\n"
+    edit_method(tree / EDITOR_PROVIDER,
+                "openFile(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;", (
+                    (proxy + return_descriptor, release_session),
+                    (proxy.replace("v2, v1}", "v2, p2}") + return_descriptor,
+                     "    move v1, p2\n\n" + release_session),
+                    (end, end + "\n    :r1_open_proxy\n" + proxy
+                     + "\n    move-result-object p1\n\n    return-object p1\n"),
+                ))
 
 
 def adapt_feedback(tree):
@@ -546,6 +566,7 @@ def build_primary(checkout, apk, work):
     adapt_feedback(tree)
     adapt_screenshot_tile(tree)
     adapt_notification_icons(tree)
+    adapt_editor_transport(tree)
     for name, previous in originals.items():
         current = methods((tree / SCREENSHOT / name).read_text())
         assert previous.keys() <= current.keys(), name
@@ -559,7 +580,7 @@ def build_primary(checkout, apk, work):
     changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER, NOTIFICATION_TASK, BITMAP_UTIL,
                     NOTIFICATION_WRAPPER, NOTIFICATION_VIEW_WRAPPER, NOTIFICATION_UTIL,
                     SCREENSHOT_TILE, SCREENSHOT_TILE_RELEASE,
-                    SHORT_SCREENSHOT_VISUAL, SAVED_SCREENSHOT_PREVIEW))
+                    SHORT_SCREENSHOT_VISUAL, SAVED_SCREENSHOT_PREVIEW, EDITOR_PROVIDER))
     assert set(original) | changed == {p.relative_to(readback) for p in readback.rglob("*.smali")}
     for path in original.keys() - changed:
         emitted = readback / path

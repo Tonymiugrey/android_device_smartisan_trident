@@ -3,26 +3,47 @@
 
 import argparse
 from copy import copy
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import os
 from pathlib import Path
 import re
 import subprocess
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 
 
 BASE_SHA256 = "4d24fb0253c18ad60b0b6c8abed673466f81bf59eab0cb3899e6ecb2d3c2ae71"
+# R1 SOS 7.2.0.3's gallery JNI and its private ARM dependencies.
+FACTORY_LIBRARIES = {
+    "libjni_beautygallery.so": "f074a862f30461562d66549925fcb52a2f079cfd426dac7be8fd28f39f3315ad",
+    "libbeauty_momo_sm.so": "f6381acb91195dfe0337a734a54490a60182157ac1bcc4a9cbb6d4bf7c43cd30",
+    "libmmcv_sm.so": "031d7a554d9ec1d9ad6c53f174e78a3b723acea0ef0983255dcdc57dd242c39f",
+    "libyuvutils_sm.so": "3c5cacf16489d49c42b4e606bfd1097158563b07a0ba2a26ef2e309378774c49",
+    "libvideoprocess.so": "b7f4ef137810f6c7b38e97fbc9b75668747c7432d17922de8bca5f51d5d98df1",
+    "libc++.so": "d7fd31eec767c49c231aff7ea4c713d73c6ea2710a7db3b12767a019d11f9e5e",
+}
 DISPLAY_UTIL = Path("com/smartisan/gallery/tool/b/k.smali")
 OLD_DISPLAY_API = "Landroid/app/SmtPCUtils;->isValidExtDisplayId(Landroid/content/Context;)Z"
 DISPLAY_API = "Landroid/app/SmartisanDisplayMode;->isValidExtDisplayId(Landroid/content/Context;)Z"
 EDITOR_APP = Path("com/android/gallery3d/photoeditor/R1EditorApp.smali")
 EDITOR_INIT = """
+.method public onConfigurationChanged(Landroid/content/res/Configuration;)V
+    .registers 2
+
+    invoke-super {p0, p1}, Landroid/app/Application;->onConfigurationChanged(Landroid/content/res/Configuration;)V
+
+    invoke-static {p0}, Lcom/smartisan/gallery/util/q;->aAp(Landroid/content/Context;)V
+
+    return-void
+.end method
+
 .method public onCreate()V
     .registers 1
 
     invoke-super {p0}, Landroid/app/Application;->onCreate()V
 
     invoke-static {p0}, Lcom/smartisan/gallery/tool/d/b;->Rv(Landroid/app/Application;)V
+
+    invoke-static {p0}, Lcom/smartisan/gallery/util/q;->initialize(Landroid/content/Context;)V
 
     return-void
 .end method
@@ -33,10 +54,17 @@ SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:RSA|DSA|EC|SF))", re
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", type=Path)
+    parser.add_argument("factory_system_lib", type=Path, help="R1 SOS 7.2.0.3 system/lib directory")
     args = parser.parse_args()
     with args.base.open("rb") as stream:
         if file_digest(stream, "sha256").hexdigest() != BASE_SHA256:
             raise ValueError("Screenshot editor input differs from the reviewed APK")
+    libraries = {}
+    for name, digest in FACTORY_LIBRARIES.items():
+        data = (args.factory_system_lib / name).read_bytes()
+        if sha256(data).hexdigest() != digest:
+            raise ValueError(f"Factory editor library differs from the reviewed R1 input: {name}")
+        libraries[f"lib/armeabi-v7a/{name}"] = data
 
     checkout = Path.cwd()
     work = Path(os.environ["R1_BUILD_SCRATCH"])
@@ -61,7 +89,7 @@ def main():
                 assert original.count(OLD_DISPLAY_API) == 1
                 patched = original.replace(OLD_DISPLAY_API, DISPLAY_API)
             else:
-                assert " onCreate()V\n" not in original
+                assert " onCreate()V\n" not in original and " onConfigurationChanged(" not in original
                 # Reuse the same initialization called by the original Gallery Application.
                 patched = original + EDITOR_INIT
             path.write_text(patched)
@@ -80,13 +108,17 @@ def main():
                     continue
                 data = modified[entry.filename] if entry.filename in modified else donor.read(entry)
                 package.writestr(copy(entry), data)
+            assert not libraries.keys() & set(donor.namelist())
+            for name, data in libraries.items():
+                package.writestr(name, data, compress_type=ZIP_STORED)
         output = artifacts / "GallerySmartisan-unsigned.apk"
         subprocess.run([zipalign, "-P", "16", "4", raw, output], check=True)
         subprocess.run([zipalign, "-c", "-P", "16", "4", output], check=True)
         with ZipFile(output) as package:
             expected = {name for name in donor.namelist() if not SIGNATURE.fullmatch(name)}
-            assert set(package.namelist()) == expected
+            assert set(package.namelist()) == expected | libraries.keys()
             assert all(package.read(name) == donor.read(name) for name in expected - modified.keys())
+            assert all(package.read(name) == data for name, data in libraries.items())
 
     print(f"Verified the Android 15 display call, original app initialization and APK resources: {output}")
 
