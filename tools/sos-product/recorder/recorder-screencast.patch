@@ -6,7 +6,7 @@
              in Rect captureBounds);
 +
 +    // System recorder's foreground, one-shot phone recording request.
-+    IMediaProjection createSmartisanRecorderProjection(in IBinder activityToken);
++    IMediaProjection createSmartisanRecorderProjection(in IBinder activityToken, boolean showTouches);
  }
 --- a/media/java/android/media/projection/MediaProjectionManager.java
 +++ b/media/java/android/media/projection/MediaProjectionManager.java
@@ -21,14 +21,14 @@
 @@ -280,6 +281,22 @@
          return new MediaProjection(mContext, IMediaProjection.Stub.asInterface(projection));
      }
-
+ 
 +    /** @hide Requests a single default-display projection for the foreground system recorder. */
 +    @UnsupportedAppUsage
 +    @Nullable
-+    public Intent createSmartisanRecorderResult(@NonNull Activity activity) {
++    public Intent createSmartisanRecorderResult(@NonNull Activity activity, boolean showTouches) {
 +        try {
 +            final IMediaProjection projection =
-+                    mService.createSmartisanRecorderProjection(activity.getActivityToken());
++                    mService.createSmartisanRecorderProjection(activity.getActivityToken(), showTouches);
 +            if (projection == null) {
 +                return null;
 +            }
@@ -41,6 +41,60 @@
      /**
       * Get the {@link MediaProjectionInfo} for the active {@link MediaProjection}.
       * @hide
+--- a/services/core/java/com/android/server/input/InputManagerInternal.java
++++ b/services/core/java/com/android/server/input/InputManagerInternal.java
+@@ -40,6 +40,9 @@
+  * @hide Only for use within the system server.
+  */
+ public abstract class InputManagerInternal {
++    /** Requests transient touch feedback for an active system screen recording. */
++    public abstract void setScreenRecordingShowTouches(boolean enabled);
++
+ 
+     /**
+      * Called by the display manager to set information about the displays as needed
+--- a/services/core/java/com/android/server/input/InputManagerService.java
++++ b/services/core/java/com/android/server/input/InputManagerService.java
+@@ -3461,6 +3461,11 @@
+ 
+     private final class LocalService extends InputManagerInternal {
+         @Override
++        public void setScreenRecordingShowTouches(boolean enabled) {
++            mSettingsObserver.setScreenRecordingShowTouches(enabled);
++        }
++
++        @Override
+         public void setDisplayViewports(List<DisplayViewport> viewports) {
+             setDisplayViewportsInternal(viewports);
+         }
+--- a/services/core/java/com/android/server/input/InputSettingsObserver.java
++++ b/services/core/java/com/android/server/input/InputSettingsObserver.java
+@@ -54,6 +54,7 @@
+     private final InputManagerService mService;
+     private final NativeInputManagerService mNative;
+     private final Map<Uri, Consumer<String /* reason*/>> mObservers;
++    private boolean mScreenRecordingShowTouches;
+ 
+     InputSettingsObserver(Context context, Handler handler, InputManagerService service,
+             NativeInputManagerService nativeIms) {
+@@ -224,8 +225,16 @@
+         mNative.setTouchpadSystemGesturesEnabled(InputSettings.useTouchpadSystemGestures(mContext));
+     }
+ 
++    void setScreenRecordingShowTouches(boolean enabled) {
++        mHandler.post(() -> {
++            mScreenRecordingShowTouches = enabled;
++            updateShowTouches();
++        });
++    }
++
+     private void updateShowTouches() {
+-        mNative.setShowTouches(getBoolean(Settings.System.SHOW_TOUCHES, false));
++        mNative.setShowTouches(mScreenRecordingShowTouches
++                || getBoolean(Settings.System.SHOW_TOUCHES, false));
+     }
+ 
+     private void updatePointerLocation() {
 --- a/services/core/java/com/android/server/media/projection/MediaProjectionManagerService.java
 +++ b/services/core/java/com/android/server/media/projection/MediaProjectionManagerService.java
 @@ -39,6 +39,8 @@
@@ -60,22 +114,25 @@
  import android.util.ArrayMap;
  import android.util.Slog;
  import android.view.ContentRecordingSession;
-@@ -83,11 +86,14 @@
+@@ -81,13 +84,17 @@
+ import com.android.internal.util.ArrayUtils;
+ import com.android.internal.util.DumpUtils;
  import com.android.server.LocalServices;
++import com.android.server.input.InputManagerInternal;
  import com.android.server.SystemService;
  import com.android.server.Watchdog;
 +import com.android.server.wm.ActivityAssistInfo;
 +import com.android.server.wm.ActivityTaskManagerInternal;
  import com.android.server.wm.WindowManagerInternal;
-
+ 
  import java.io.FileDescriptor;
  import java.io.PrintWriter;
  import java.time.Duration;
 +import java.util.List;
  import java.util.Map;
  import java.util.Objects;
-
-@@ -103,6 +109,10 @@
+ 
+@@ -103,6 +110,10 @@
          implements Watchdog.Monitor {
      private static final boolean REQUIRE_FG_SERVICE_FOR_PROJECTION = true;
      private static final String TAG = "MediaProjectionManagerService";
@@ -83,15 +140,34 @@
 +    private static final ComponentName SMARTISAN_RECORDER_ENTRY = new ComponentName(
 +            SMARTISAN_RECORDER_PACKAGE, SMARTISAN_RECORDER_PACKAGE + ".a15.DarwinConsentActivity");
 +    private static final long SMARTISAN_RECORDER_START_TIMEOUT_MS = 10_000;
-
+ 
      /**
       * Determines how to respond to an app re-using a consent token; either failing or allowing the
-@@ -747,6 +757,49 @@
+@@ -330,7 +341,17 @@
+         mMediaProjectionMetricsLogger.logStopped(projection.uid, targetUid, stopReason);
+         mProjectionToken = null;
+         mProjectionGrant = null;
++        if (projection.mSmartisanRecorderShowTouches) {
++            setSmartisanRecorderShowTouches(false);
++        }
+         dispatchStop(projection);
++    }
++
++    private void setSmartisanRecorderShowTouches(boolean enabled) {
++        final InputManagerInternal input = LocalServices.getService(InputManagerInternal.class);
++        if (input != null) {
++            input.setScreenRecordingShowTouches(enabled);
++        }
+     }
+ 
+     @VisibleForTesting
+@@ -747,6 +768,50 @@
                      processUid, packageName, type, isPermanentGrant, callingUser, displayId);
          }
-
+ 
 +        @Override
-+        public IMediaProjection createSmartisanRecorderProjection(IBinder activityToken) {
++        public IMediaProjection createSmartisanRecorderProjection(IBinder activityToken,
++                boolean showTouches) {
 +            final int uid = Binder.getCallingUid();
 +            final UserHandle user = Binder.getCallingUserHandle();
 +            final int userId = user.getIdentifier();
@@ -124,7 +200,7 @@
 +                final MediaProjection recorderProjection = createProjectionInternal(uid,
 +                        SMARTISAN_RECORDER_PACKAGE, MediaProjectionManager.TYPE_SCREEN_CAPTURE,
 +                        false, user, DEFAULT_DISPLAY);
-+                recorderProjection.limitToSmartisanRecorder();
++                recorderProjection.limitToSmartisanRecorder(showTouches);
 +                return recorderProjection;
 +            } catch (NameNotFoundException e) {
 +                throw new SecurityException("System recorder required", e);
@@ -136,7 +212,7 @@
          @Override // Binder call
          @EnforcePermission(MANAGE_MEDIA_PROJECTION)
          public IMediaProjection getProjection(int processUid, String packageName) {
-@@ -1058,6 +1111,26 @@
+@@ -1058,6 +1123,29 @@
          private int mVirtualDisplayId = INVALID_DISPLAY;
          // The associated session details already sent to WindowManager.
          private ContentRecordingSession mSession;
@@ -144,10 +220,13 @@
 +        private boolean mSmartisanRecorder;
 +        @GuardedBy("mLock")
 +        private boolean mSmartisanRecorderExpired;
++        @GuardedBy("mLock")
++        private boolean mSmartisanRecorderShowTouches;
 +
-+        private void limitToSmartisanRecorder() {
++        private void limitToSmartisanRecorder(boolean showTouches) {
 +            synchronized (mLock) {
 +                mSmartisanRecorder = true;
++                mSmartisanRecorderShowTouches = showTouches;
 +            }
 +            mHandler.postDelayed(() -> {
 +                synchronized (mLock) {
@@ -160,10 +239,10 @@
 +                        MEDIA_PROJECTION_TOKEN_EVENT_DESTROYED);
 +            }, SMARTISAN_RECORDER_START_TIMEOUT_MS);
 +        }
-
+ 
          MediaProjection(
                  int type,
-@@ -1137,6 +1210,10 @@
+@@ -1137,6 +1225,10 @@
              final boolean hasFGS = mActivityManagerInternal.hasRunningForegroundService(
                      uid, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
              synchronized (mLock) {
@@ -174,3 +253,13 @@
                  if (isCurrentProjection(asBinder())) {
                      Slog.w(TAG, "UID " + Binder.getCallingUid()
                              + " attempted to start already started MediaProjection");
+@@ -1355,6 +1447,9 @@
+                         // Do not need to invoke stop; updating the session does it for us.
+                     }
+                 }
++                if (mSmartisanRecorderShowTouches && isCurrentProjection(asBinder())) {
++                    setSmartisanRecorderShowTouches(true);
++                }
+             }
+         }
+ 

@@ -29,6 +29,8 @@ import com.smartisanos.screenrecorder.utils.DatabaseUtils;
  * Not an exported endpoint, window presenter, crop implementation or encoder.
  */
 public final class DarwinPhoneProjection {
+    private static final int RECORD_AUDIO_REQUEST = 8403;
+
     public interface Owner {
         /** Same service, App and countdown generation; revocation must invalidate it. */
         boolean stillCurrent();
@@ -57,7 +59,34 @@ public final class DarwinPhoneProjection {
         Display display = visible.getDisplay();
         if (display == null || display.getDisplayId() != Display.DEFAULT_DISPLAY) return null;
         MediaProjectionManager manager = visible.getSystemService(MediaProjectionManager.class);
-        return manager == null ? null : manager.createSmartisanRecorderResult(visible);
+        if (manager == null) return null;
+        final boolean showTouches = DatabaseUtils.getInstance(visible).getValueFromDB(
+                "key_touch_assistant_status", 0) == 1;
+        return manager.createSmartisanRecorderResult(visible, showTouches);
+    }
+
+    public static boolean requestMissingAudioPermission(Activity activity) {
+        if (soundMode(activity) == SettingConstant.RECORD_SOUND_NONE || hasAudioPermission(activity)) {
+            return false;
+        }
+        activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RECORD_AUDIO_REQUEST);
+        return true;
+    }
+
+    public static boolean isAudioPermissionResult(int requestCode) {
+        return requestCode == RECORD_AUDIO_REQUEST;
+    }
+
+    private static boolean hasAudioPermission(Context context) {
+        return context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static int soundMode(Context context) {
+        int selected = DatabaseUtils.getInstance(context).getValueFromDB(
+                "screen_record_sound_settings", SettingConstant.RECORD_SOUND_NONE);
+        return selected == SettingConstant.RECORD_SOUND_MIC || selected == SettingConstant.RECORD_SOUND_MEDIA
+                ? selected : SettingConstant.RECORD_SOUND_NONE;
     }
 
     /**
@@ -74,19 +103,11 @@ public final class DarwinPhoneProjection {
         try {
             MediaProjectionManager manager = service.getSystemService(MediaProjectionManager.class);
             if (manager == null) throw new IllegalStateException();
-            session.sound = DatabaseUtils.getInstance(service).getValueFromDB(
-                    "screen_record_sound_settings", SettingConstant.RECORD_SOUND_NONE);
-            if (session.sound != SettingConstant.RECORD_SOUND_MIC
-                    && session.sound != SettingConstant.RECORD_SOUND_MEDIA) {
-                session.sound = SettingConstant.RECORD_SOUND_NONE;
-            }
-            if (session.sound != SettingConstant.RECORD_SOUND_NONE
-                    && service.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                    != PackageManager.PERMISSION_GRANTED) {
-                throw new SecurityException("Selected recording audio permission was revoked");
-            }
+            session.sound = soundMode(service);
+            final boolean audioRevoked = session.sound != SettingConstant.RECORD_SOUND_NONE
+                    && !hasAudioPermission(service);
             int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
-            if (session.sound == SettingConstant.RECORD_SOUND_MIC) {
+            if (session.sound == SettingConstant.RECORD_SOUND_MIC && !audioRevoked) {
                 types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
             }
             service.startForeground(notificationId, notification, types);
@@ -95,6 +116,10 @@ public final class DarwinPhoneProjection {
                 return false;
             }
             session.foreground = true;
+            if (audioRevoked) {
+                close(session, false);
+                return false;
+            }
             // Native getMediaProjection itself enforces the genuine one-time result.
             MediaProjection granted = manager.getMediaProjection(result, consent);
             if (active != session) {

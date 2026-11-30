@@ -18,6 +18,9 @@ from shade_manifest import add_shade_provider, NAME as SHADE_PROVIDER
 RECIPE = Path(__file__).resolve().parent
 BASE = "9e86a32b530cd809d1c14aec387a1143ec9dd4b5482478d16ae2e9d6f41757ab"
 SCREENSHOT = Path("com/android/systemui/screenshot")
+SYSTEM_UI = SCREENSHOT.parent
+TOAST_ARTWORK = SYSTEM_UI / "statusbar/r1toast/OriginalArtwork.smali"
+NOTIFICATION_INFLATER = SYSTEM_UI / "statusbar/notification/NotificationInflater$AsyncInflationTask.smali"
 METHOD = re.compile(r"(?ms)^\.method .*?^\.end method$")
 DEX = re.compile(r"classes(\d*)\.dex$")
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:RSA|SF|DSA|EC))", re.I)
@@ -30,6 +33,7 @@ PREPARED = "scroll/R1ScrollPages$Prepared.smali"
 PREPARED_BASE = "19a7836be656372a582885aa3714f4d0054c7e36753ac25ff0fa81ffabeee929"
 METHOD_CHANGES = {
     "GlobalScreenshot.smali": {
+        "<init>(Landroid/content/Context;Z)V",
         "saveScreenshotInWorkerThread(Ljava/lang/Runnable;)V",
         "prepareForShowScreenshotView(ILjava/lang/Runnable;Ljava/lang/String;Z)V",
         "takeScreenshotBitmap()V",
@@ -45,6 +49,72 @@ def digest(path):
 
 def methods(source):
     return {m.splitlines()[0].rsplit(" ", 1)[1]: m for m in METHOD.findall(source)}
+
+
+def edit_method(path, method, replacements):
+    source = path.read_text()
+    previous = methods(source)[method]
+    current = previous
+    for before, after in replacements:
+        assert current.count(before) == 1, (path, method, before)
+        current = current.replace(before, after, 1)
+    path.write_text(source.replace(previous, current, 1))
+
+
+def adapt_feedback(tree):
+    # Android 15 reserves a dedicated window layer for screenshot feedback.
+    edit_method(tree / SCREENSHOT / "GlobalScreenshot.smali",
+                "<init>(Landroid/content/Context;Z)V", (
+        ("    const/16 v5, 0x7e0\n", "    const/16 v5, 0x7f4\n"),
+        ("    const/16 v5, 0x7e4\n", "    const/16 v5, 0x7f4\n"),
+    ))
+
+    # Explicit XML padding on the Android 15 root otherwise overrides the stock nine-patch.
+    background = "    invoke-virtual {p1, p0}, Landroid/view/View;->setBackground(Landroid/graphics/drawable/Drawable;)V\n"
+    edit_method(tree / TOAST_ARTWORK, "apply(Landroid/content/Context;Landroid/view/View;)V", (
+        (background, background + """
+    new-instance v1, Landroid/graphics/Rect;
+    invoke-direct {v1}, Landroid/graphics/Rect;-><init>()V
+    invoke-virtual {p0, v1}, Landroid/graphics/drawable/Drawable;->getPadding(Landroid/graphics/Rect;)Z
+    move-result v2
+    if-eqz v2, :r1_toast_color
+    iget v2, v1, Landroid/graphics/Rect;->left:I
+    iget v3, v1, Landroid/graphics/Rect;->top:I
+    iget v4, v1, Landroid/graphics/Rect;->right:I
+    iget p0, v1, Landroid/graphics/Rect;->bottom:I
+    invoke-virtual {p1, v2, v3, v4, p0}, Landroid/view/View;->setPadding(IIII)V
+
+    const/4 v1, 0x0
+    invoke-virtual {v0, v1, v1, v1, v1}, Landroid/widget/TextView;->setPadding(IIII)V
+
+    :r1_toast_color
+"""),
+    ))
+
+    # The original silent channel stays intact. Only its saved-video card uses the full template.
+    priority = ("    iget-boolean v2, p0, Lcom/android/systemui/statusbar/notification/"
+                "NotificationInflater$AsyncInflationTask;->mIsLowPriority:Z\n")
+    edit_method(tree / NOTIFICATION_INFLATER,
+                "doInBackground([Ljava/lang/Void;)Lcom/android/systemui/statusbar/notification/NotificationInflater$InflationProgress;", (
+        (priority, priority + """
+    if-eqz v2, :r1_keep_priority
+    invoke-virtual {v6}, Landroid/content/Context;->getPackageName()Ljava/lang/String;
+    move-result-object v7
+    const-string v8, "com.smartisanos.screenrecorder"
+    invoke-virtual {v8, v7}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v7
+    if-eqz v7, :r1_keep_priority
+    invoke-virtual {v9}, Landroid/app/Notification;->getChannelId()Ljava/lang/String;
+    move-result-object v7
+    const-string v8, "screenrecorder_channel_id"
+    invoke-virtual {v8, v7}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v7
+    if-eqz v7, :r1_keep_priority
+    const/4 v2, 0x0
+
+    :r1_keep_priority
+"""),
+    ))
 
 
 def normalized(source):
@@ -162,6 +232,7 @@ def build_primary(checkout, apk, work):
     menu = replay_menu(tree, work)
     for name in ("GlobalScreenshot.smali", "R1CropSurface.smali"):
         copyfile(menu / name, tree / SCREENSHOT / name)
+    adapt_feedback(tree)
     for name, previous in originals.items():
         current = methods((tree / SCREENSHOT / name).read_text())
         assert previous.keys() <= current.keys(), name
@@ -172,6 +243,7 @@ def build_primary(checkout, apk, work):
     readback = work / "primary-readback"
     run(*command, tools / "baksmali.jar", "d", "-a", "35", "-j", "2", after, "-o", readback)
     changed = {SCREENSHOT / p for p in (*REVIEW_CLASSES, "GlobalScreenshot.smali", "R1CropSurface.smali", PREPARED)}
+    changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER))
     assert set(original) | changed == {p.relative_to(readback) for p in readback.rglob("*.smali")}
     for path in original.keys() - changed:
         emitted = readback / path

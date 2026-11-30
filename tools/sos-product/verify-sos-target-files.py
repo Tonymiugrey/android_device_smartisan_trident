@@ -96,14 +96,18 @@ def check_screencast(outer, recorder, framework, services, scratch):
     projection = "com/smartisanos/screenrecorder/a15/DarwinPhoneProjection"
     check_dex_methods(outer, (
         (recorder, projection, "request(Landroid/app/Activity;)Landroid/content/Intent;",
-         (f"L{manager};->createSmartisanRecorderResult",)),
-        (framework, manager, "createSmartisanRecorderResult(Landroid/app/Activity;)Landroid/content/Intent;",
+         ("key_touch_assistant_status", f"L{manager};->createSmartisanRecorderResult")),
+        (recorder, "com/smartisanos/screenrecorder/a15/DarwinConsentActivity", "onPostResume()V",
+         ("requestMissingAudioPermission", "DarwinCountdown;->enqueue")),
+        (framework, manager, "createSmartisanRecorderResult(Landroid/app/Activity;Z)Landroid/content/Intent;",
          ("IMediaProjectionManager;->createSmartisanRecorderProjection",)),
         (services, binder,
-         "createSmartisanRecorderProjection(Landroid/os/IBinder;)Landroid/media/projection/IMediaProjection;",
+         "createSmartisanRecorderProjection(Landroid/os/IBinder;Z)Landroid/media/projection/IMediaProjection;",
          ("Binder;->getCallingUid", "ApplicationInfo;->isSystemApp", "ApplicationInfo;->isSystemExt",
           "DevicePolicyCache;->isScreenCaptureAllowed", "getTopVisibleActivities",
           "limitToSmartisanRecorder")),
+        (services, "com/android/server/media/projection/MediaProjectionManagerService$MediaProjection",
+         "notifyVirtualDisplayCreated(I)V", ("mSmartisanRecorderShowTouches",)),
     ), scratch)
 
 
@@ -279,6 +283,13 @@ def main():
             check_dex_methods(package, (
                 (services, "com/android/server/wm/R1WindowLeaseFactory$Lease", "isValid()Z",
                  ("isHeldPreview", "->mCurrentFocus", "->revokeLocked")),
+                (systemui, "com/android/systemui/screenshot/GlobalScreenshot",
+                 "<init>(Landroid/content/Context;Z)V", ("const/16 v5, 0x7f4",)),
+                (systemui, "com/android/systemui/statusbar/r1toast/OriginalArtwork",
+                 "apply(Landroid/content/Context;Landroid/view/View;)V", ("->getPadding", "->setPadding")),
+                (systemui, "com/android/systemui/statusbar/notification/NotificationInflater$AsyncInflationTask",
+                 "doInBackground([Ljava/lang/Void;)Lcom/android/systemui/statusbar/notification/NotificationInflater$InflationProgress;",
+                 ("com.smartisanos.screenrecorder", "screenrecorder_channel_id", "->getChannelId")),
             ), scratch)
             product_prop = installed(*(f"{p}/etc/build.prop" for p in product))
             property_contexts = installed(*(f"{p}/etc/selinux/product_property_contexts"

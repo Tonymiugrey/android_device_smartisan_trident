@@ -32,6 +32,7 @@ SOUND_SETTINGS = Path(PACKAGE.replace(".", "/") + "/SettingConstant.smali")
 BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
 CAPTURE_ENTRY = BRIDGE / "DarwinConsentActivity.smali"
 PHONE_PROFILE = BRIDGE / "DarwinPhoneProfile.smali"
+PHONE_ENTRY = BRIDGE / "DarwinStockPhoneEntry.smali"
 BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
                 "DarwinAudioRecording", "DarwinRecorderResources"}
 RESOURCE_LOADER = Path("org/opensmartisanos/gallery/r2/StockGalleryResources.smali")
@@ -131,6 +132,10 @@ def adapt_settings(tree):
 
     edit(settings, "onCreate(Landroid/os/Bundle;)V", on_create)
     edit(settings, "checkSoundPermission()V", existing_permission)
+    edit(settings, "onCheckedChanged(Landroid/widget/CompoundButton;Z)V",
+         lambda code: replace_once(code,
+             f"    invoke-direct {{p0, p2}}, L{SETTINGS};->writeShowTouchesOptions(Z)V\n\n", ""))
+    edit(settings, "writeShowTouchesOptions(Z)V", lambda unused: "")
     edit(settings, "updateSettingsState()V", settings_state)
     edit(settings.with_name(settings.stem + "$2.smali"),
          "onReceive(Landroid/content/Context;Landroid/content/Intent;)V", dock_receiver)
@@ -197,7 +202,9 @@ def adapt_capture_entry(tree):
 
     edit(activity, "onCreate(Landroid/os/Bundle;)V", defer_request)
     edit(activity, "onActivityResult(IILandroid/content/Intent;)V", lambda unused: "")
-    activity.write_text(activity.read_text() + f"""
+    request_field = f".field private request:L{BRIDGE}/DarwinCountdown$Request;"
+    activity.write_text(replace_once(activity.read_text(), request_field,
+                                     request_field + "\n.field private audioPermissionPending:Z") + f"""
 .method protected onPostResume()V
     .registers 4
 
@@ -208,11 +215,20 @@ def adapt_capture_entry(tree):
     if-ne v1, p0, :done
     iget-boolean v1, v0, L{BRIDGE}/DarwinCountdown$Request;->askSent:Z
     if-nez v1, :done
-
-    const/4 v1, 0x1
-    iput-boolean v1, v0, L{BRIDGE}/DarwinCountdown$Request;->askSent:Z
+    iget-boolean v1, p0, L{BRIDGE}/DarwinConsentActivity;->audioPermissionPending:Z
+    if-nez v1, :done
 
     :try_start
+    invoke-static {{p0}}, L{BRIDGE}/DarwinPhoneProjection;->requestMissingAudioPermission(Landroid/app/Activity;)Z
+    move-result v1
+    if-eqz v1, :request_cast
+    const/4 v1, 0x1
+    iput-boolean v1, p0, L{BRIDGE}/DarwinConsentActivity;->audioPermissionPending:Z
+    return-void
+
+    :request_cast
+    const/4 v1, 0x1
+    iput-boolean v1, v0, L{BRIDGE}/DarwinCountdown$Request;->askSent:Z
     invoke-static {{p0}}, L{BRIDGE}/DarwinPhoneProjection;->request(Landroid/app/Activity;)Landroid/content/Intent;
     move-result-object v1
     if-eqz v1, :abort
@@ -230,6 +246,34 @@ def adapt_capture_entry(tree):
     invoke-static {{v2, v1}}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/Throwable;)I
 
     :abort
+    invoke-static {{v0}}, L{BRIDGE}/DarwinCountdown;->abort(L{BRIDGE}/DarwinCountdown$Request;)V
+
+    :finish
+    invoke-virtual {{p0}}, L{BRIDGE}/DarwinConsentActivity;->finish()V
+
+    :done
+    return-void
+.end method
+
+.method public onRequestPermissionsResult(I[Ljava/lang/String;[I)V
+    .registers 6
+
+    invoke-super {{p0, p1, p2, p3}}, Landroid/app/Activity;->onRequestPermissionsResult(I[Ljava/lang/String;[I)V
+    invoke-static {{p1}}, L{BRIDGE}/DarwinPhoneProjection;->isAudioPermissionResult(I)Z
+    move-result v0
+    if-eqz v0, :done
+    const/4 v0, 0x0
+    iput-boolean v0, p0, L{BRIDGE}/DarwinConsentActivity;->audioPermissionPending:Z
+    array-length v1, p3
+    if-eqz v1, :denied
+    aget v1, p3, v0
+    if-eqz v1, :done
+
+    :denied
+    iget-object v0, p0, L{BRIDGE}/DarwinConsentActivity;->request:L{BRIDGE}/DarwinCountdown$Request;
+    if-eqz v0, :finish
+    iget-object v1, v0, L{BRIDGE}/DarwinCountdown$Request;->resultActivity:Landroid/app/Activity;
+    if-ne v1, p0, :finish
     invoke-static {{v0}}, L{BRIDGE}/DarwinCountdown;->abort(L{BRIDGE}/DarwinCountdown$Request;)V
 
     :finish
@@ -266,7 +310,7 @@ package android.media.projection;
 import android.app.Activity;
 import android.content.Intent;
 public class MediaProjectionManager {
-    public native Intent createSmartisanRecorderResult(Activity activity);
+    public native Intent createSmartisanRecorderResult(Activity activity, boolean showTouches);
     public native MediaProjection getMediaProjection(int resultCode, Intent data);
 }
 """)
@@ -317,6 +361,22 @@ def replace_bridge(apk, work, destination):
             shutil.copyfile(imported / member, tree / member)
         adapt_settings(tree)
         adapt_capture_entry(tree)
+        # A launcher tap can reopen the idle stock panel hidden by its settings page.
+        edit(tree / PHONE_ENTRY, "alreadyOwned(Landroid/app/Service;I)Z",
+             lambda code: replace_once(code, "    :cond_c\n    const/4 p0, 0x2", f"""    :cond_c
+    const/4 v1, 0x1
+    if-ne p1, v1, :check_shortcut
+    iget-boolean v1, v0, L{BRIDGE}/DarwinStockPhoneEntry$Launch;->showReceipt:Z
+    if-eqz v1, :cond_1c
+    invoke-virtual {{v0}}, L{BRIDGE}/DarwinStockPhoneEntry$Launch;->live()Z
+    move-result v1
+    if-eqz v1, :cond_1c
+    iget-object v1, v0, L{BRIDGE}/DarwinStockPhoneEntry$Launch;->panel:L{BRIDGE}/DarwinStockPhoneEntry$Panel;
+    invoke-interface {{v1}}, L{BRIDGE}/DarwinStockPhoneEntry$Panel;->showModernFirstTitle()V
+    goto :cond_1c
+
+    :check_shortcut
+    const/4 p0, 0x2"""))
         # The inherited video profile was silent-only. Audio admission now belongs to the session.
         edit(tree / PHONE_PROFILE,
              f"from(Landroid/view/Display;II)L{BRIDGE}/DarwinR2Mixer$Profile;",
@@ -333,7 +393,7 @@ def replace_bridge(apk, work, destination):
                 if original[p] != actual[p]} == {
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
             Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, SOUND_SETTINGS, TITLE_WINDOW,
-            CAPTURE_ENTRY, PHONE_PROFILE,
+            CAPTURE_ENTRY, PHONE_PROFILE, PHONE_ENTRY,
         } | STOCK_ACTIVITIES.keys()
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:
