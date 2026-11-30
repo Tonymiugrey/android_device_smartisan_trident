@@ -37,7 +37,7 @@ PHONE_ENTRY = BRIDGE / "DarwinStockPhoneEntry.smali"
 PHONE_WINDOW = BRIDGE / "DarwinPhoneWindow.smali"
 SURFACE_ROLE = BRIDGE / "DarwinPhoneWindow$SurfaceRole.smali"
 BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
-                "DarwinAudioRecording", "DarwinRecorderResources"}
+                "DarwinAudioRecording", "DarwinRecorderResources", "DarwinFrontAttachment"}
 RESOURCE_LOADER = Path("org/opensmartisanos/gallery/r2/StockGalleryResources.smali")
 STOCK_ACTIVITIES = {
     Path(PACKAGE.replace(".", "/") + "/phone/ui/BaseActivity.smali"): "android/app/Activity",
@@ -281,6 +281,16 @@ def restore_stock_recording_controls(tree):
          lambda code: replace_once(code, disabled_recording_controls, ""))
     # This product does not initialize the factory analytics cache in the recording service.
     tracker = f"L{BRIDGE.parent}/Tracker;"
+    edit(tree / SETTINGS_ENTRY, "openCamera(Z)V",
+         lambda code: replace_once(code, f"""    invoke-static {{}}, {tracker}->getInstance(){tracker}
+
+    move-result-object v0
+
+    const-string v1, "A240003"
+
+    invoke-virtual {{v0, v1}}, {tracker}->onEvent(Ljava/lang/String;)V
+
+""", ""))
     edit(tree / SETTINGS_ENTRY, "brushButtonClicked(ZI)V",
          lambda code: replace_once(code, f"""    .line 495
     invoke-static {{}}, {tracker}->getInstance(){tracker}
@@ -421,7 +431,7 @@ def adapt_capture_entry(tree):
 """)
 
 
-def compile_bridge(work):
+def compile_bridge(work, trace_recording_stop):
     stubs = work / "stubs"
     stubs.mkdir()
     # Compile against the stock DEX's public method and field descriptors.
@@ -455,9 +465,17 @@ public class MediaProjectionManager {
     dex = work / "dex"
     java.mkdir()
     dex.mkdir()
+    sources = sorted(HERE.glob("Darwin*.java"))
+    if trace_recording_stop:
+        projection = HERE / "DarwinPhoneProjection.java"
+        diagnostic = work / projection.name
+        before_release = "        if (session == null || active != session) return;\n"
+        diagnostic.write_text(replace_once(projection.read_text(), before_release,
+            before_release + '        android.util.Log.i("R1RecorderStop", "projection.close", new Throwable());\n'))
+        sources[sources.index(projection)] = diagnostic
     subprocess.run([JAVA.with_name("javac"), "--release", "8", "-proc:none", "-cp", sdk,
                     "-d", java, *sorted(stubs.glob("*.java")),
-                    *sorted(HERE.glob("Darwin*.java")),
+                    *sources,
                     FIRST_MATCHED / "r2-gallery/StockGalleryResources.java"], check=True)
     subprocess.run(["out/host/linux-x86/bin/d8", "--min-api", "35", "--lib", sdk,
                     "--classpath", java, "--output", dex,
@@ -497,8 +515,60 @@ def adapt_saved_notice(tree):
     invoke-static {{p0, v7, v6, v8, v0}}, {pending_intent}Landroid/os/Bundle;)Landroid/app/PendingIntent;"""))
 
 
-def replace_bridge(apk, work, destination):
-    imported = compile_bridge(work)
+def adapt_overlay_lifecycle(tree):
+    # AppOps also redispatches the watched operation when another permission changes.
+    owner = f"L{PHONE_WINDOW.with_suffix('')};"
+    close = f"    invoke-virtual {{p0}}, {owner}->close()V"
+    edit(tree / PHONE_WINDOW,
+         "lambda$changed$0$com-smartisanos-screenrecorder-a15-DarwinPhoneWindow()V",
+         lambda code: replace_once(code, close, f"""    invoke-direct {{p0}}, {owner}->allows()Z
+    move-result v0
+    if-nez v0, :cond_b
+
+{close}"""))
+
+
+def defer_front_camera_show(tree):
+    manager = f"L{SETTINGS_ENTRY.with_suffix('')};"
+    owner = f"L{BRIDGE}/DarwinFrontAttachment$Owner;"
+    camera = f"L{BRIDGE}/R1FrontCamera;"
+    path = tree / SETTINGS_ENTRY
+    interface = f".implements L{BRIDGE}/R1FrontCamera$Owner;"
+    path.write_text(replace_once(path.read_text(), interface, interface + f"\n.implements {owner}"))
+    edit(path, "r1SetOriginalFront(Z)V", lambda code: replace_once(code, """    if-eqz v1, :cond_2e
+
+    :cond_23""", f"""    if-eqz v1, :cond_2e
+
+    invoke-static {{v2, p0}}, L{BRIDGE}/DarwinFrontAttachment;->showAfterAttach(Landroid/view/View;{owner})Z
+    move-result v1
+    if-eqz v1, :cond_2e
+    return-void
+
+    :cond_23"""))
+    title = f"L{TITLE_WINDOW.with_suffix('')};"
+    path.write_text(path.read_text() + f"""
+.method public showAttachedFront(Landroid/view/View;)V
+    .registers 4
+
+    invoke-static {{p1}}, {camera}->stockCameraRootAllowed(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :done
+
+    iget-object v0, p0, {manager}->mExtTitleWindow:{title}
+    if-eqz v0, :done
+    const/4 v1, 0x1
+    invoke-direct {{p0, v1}}, {manager}->openCamera(Z)V
+    invoke-virtual {{v0, v1}}, {title}->cameraBtnSetChecked(Z)V
+
+    :done
+    return-void
+.end method
+""")
+
+
+def replace_bridge(apk, work, destination, trace_recording_stop=False):
+    imported = compile_bridge(work, trace_recording_stop)
+    countdown = BRIDGE / "DarwinCountdown.smali"
     with ZipFile(apk) as source:
         before = work / "classes.dex"
         before.write_bytes(source.read("classes.dex"))
@@ -519,6 +589,18 @@ def replace_bridge(apk, work, destination):
         restore_stock_recording_controls(tree)
         adapt_capture_entry(tree)
         adapt_saved_notice(tree)
+        adapt_overlay_lifecycle(tree)
+        defer_front_camera_show(tree)
+        if trace_recording_stop:
+            edit(tree / countdown, f"terminate(L{BRIDGE}/DarwinCountdown$Request;Z)V",
+                 lambda code: replace_once(code, "    :cond_b\n", """    :cond_b
+    const-string v0, "R1RecorderStop"
+    const-string v1, "countdown.terminate"
+    new-instance v2, Ljava/lang/Throwable;
+    invoke-direct {v2}, Ljava/lang/Throwable;-><init>()V
+    invoke-static {v0, v1, v2}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+
+"""))
         # A launcher tap can reopen the idle stock panel hidden by its settings page.
         edit(tree / PHONE_ENTRY, "alreadyOwned(Landroid/app/Service;I)Z",
              lambda code: replace_once(code, "    :cond_c\n    const/4 p0, 0x2", f"""    :cond_c
@@ -552,7 +634,7 @@ def replace_bridge(apk, work, destination):
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
             Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, SOUND_SETTINGS, TITLE_WINDOW,
             CAPTURE_ENTRY, SAVED_NOTICE, PHONE_PROFILE, PHONE_ENTRY, PHONE_WINDOW, SURFACE_ROLE,
-        } | STOCK_ACTIVITIES.keys()
+        } | STOCK_ACTIVITIES.keys() | ({countdown} if trace_recording_stop else set())
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:
             for member in source.infolist():
@@ -567,6 +649,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path)
     parser.add_argument("stock", type=Path)
+    parser.add_argument("--trace-recording-stop", action="store_true",
+                        help="record stop call stacks in a diagnostic APK")
     args = parser.parse_args()
     work = Path(os.environ["R1_BUILD_SCRATCH"]) / "r2-recorder-audio"
     work.mkdir()
@@ -581,7 +665,7 @@ def main():
     prepare_manifest(args.release, RELEASE_DIGEST,
                      lambda root: update_manifest(root, stock_manifest), manifest_apk)
     destination = Path(os.environ["R1_BUILD_ARTIFACTS"]) / args.release.name
-    replace_bridge(manifest_apk, work, destination)
+    replace_bridge(manifest_apk, work, destination, args.trace_recording_stop)
 
 
 if __name__ == "__main__":

@@ -95,6 +95,7 @@ def check_screencast(outer, recorder, framework, services, scratch):
     binder = "com/android/server/media/projection/MediaProjectionManagerService$BinderService"
     projection = "com/smartisanos/screenrecorder/a15/DarwinPhoneProjection"
     floating = "com/smartisanos/screenrecorder/extscreen/ExtFloatingViewManager"
+    overlay = "com/smartisanos/screenrecorder/a15/DarwinPhoneWindow"
     check_dex_methods(outer, (
         (recorder, projection, "request(Landroid/app/Activity;)Landroid/content/Intent;",
          ("key_touch_assistant_status", f"L{manager};->createSmartisanRecorderResult")),
@@ -107,6 +108,16 @@ def check_screencast(outer, recorder, framework, services, scratch):
         (recorder, floating, "uiTurnToIdleInternal()V",
          ("ExtPaintWindow;->hide", "->brushBtnSetChecked")),
         (recorder, floating, "cameraButtonClicked(Z)V", ("R1FrontCamera;->toggle",)),
+        (recorder, floating, "r1SetOriginalFront(Z)V",
+         ("->phoneStockAccepted", "DarwinFrontAttachment;->showAfterAttach")),
+        (recorder, floating, "showAttachedFront(Landroid/view/View;)V",
+         ("->stockCameraRootAllowed", "->openCamera")),
+        (recorder, overlay, "lambda$changed$0$com-smartisanos-screenrecorder-a15-DarwinPhoneWindow()V",
+         ("->allows()Z", "->close()V")),
+        (recorder, "com/smartisanos/screenrecorder/a15/DarwinR2SavedNotice",
+         "post(Landroid/content/Context;Landroid/net/Uri;)V",
+         ("->setDataAndType", "com.android.gallery3d.app.Gallery", "const v8, 0x4000000",
+          "->setPendingIntentCreatorBackgroundActivityStartMode", "PendingIntent;->getActivity")),
         (framework, manager, "createSmartisanRecorderResult(Landroid/app/Activity;Z)Landroid/content/Intent;",
          ("IMediaProjectionManager;->createSmartisanRecorderProjection",)),
         (services, binder,
