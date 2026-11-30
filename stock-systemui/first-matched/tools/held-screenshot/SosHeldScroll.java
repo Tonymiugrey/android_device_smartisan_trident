@@ -73,17 +73,18 @@ final class SosHeldScroll implements R1ScrollPages.Guard {
 
     void start() {
         final long deadline = SystemClock.uptimeMillis() + 1000L;
-        MAIN.post(new Runnable() {
+        final Runnable awaitFocus = new Runnable() {
             @Override public void run() {
                 if (!mayContinue() || SystemClock.uptimeMillis() >= deadline) {
                     mSession.cancel();
                 } else if (mPrepared.available()) {
                     startAfterFocusRestored();
-                } else {
-                    MAIN.postDelayed(this, 16L);
+                } else if (!MAIN.postDelayed(this, 16L)) {
+                    mSession.cancel();
                 }
             }
-        });
+        };
+        if (!MAIN.post(awaitFocus)) mSession.cancel();
     }
 
     private void startAfterFocusRestored() {
@@ -132,8 +133,15 @@ final class SosHeldScroll implements R1ScrollPages.Guard {
     @Override public Bitmap originalBitmap() { return mSession.getBitmap(); }
 
     @Override public boolean mayContinue() {
-        return !mClosed && mSession.mayShowInteractive()
-                && mChrome.getDisplay().getRotation() == mRotation;
+        try {
+            final Display display = mChrome.getDisplay();
+            return !mClosed && mSession.mayShowInteractive() && display != null
+                    && display.getDisplayId() == Display.DEFAULT_DISPLAY
+                    && display.getState() == Display.STATE_ON
+                    && display.getRotation() == mRotation;
+        } catch (RuntimeException | LinkageError e) {
+            return false;
+        }
     }
 
     @Override public void attachLongUi(Object anchor) {

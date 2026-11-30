@@ -8,6 +8,8 @@ The source replay extends the reviewed, owner-bound R1 crop controller. `stock-p
 
 SOS 7.2.0.3 handles Back in `ScreenshotFrameLayout.dispatchKeyEvent` and calls `disappearScreamShotView`. The paired native lease suspends while the exact secure and focusable menu holds focus. The SystemUI adapter clears the inherited nonfocusable flag so the original key dispatcher can close the session. Android 15 retains the exact original window identity throughout the transition. Physical Back and gesture navigation still need device verification.
 
+The factory interactive menu includes Share and Scan QR in both portrait and landscape. It binds Share during menu initialization and enables it after setup. The QR button is present when the menu opens and starts decoding only when pressed. These two held-menu adjuncts remain hidden in this profile. Direct sharing of a new held selection was outside this review. The original QR result flow can launch external app or product lookups and needs a separate review before exposure. The existing committed-image sharing and editor result flow retain their scoped checks.
+
 ## Product assembly
 
 `assemble_menu.py` takes the exact formal R1 SystemUI APK with SHA-256 beginning `9e86a32b`. Run it with the unified build launcher from the workspace root. The only package input is that APK. The script derives the reviewed crop classes from its primary DEX, compiles with the shipped platform toolchain and emits `R1FoundationSystemUI-held-unsigned.apk` for the existing platform-signed import.
