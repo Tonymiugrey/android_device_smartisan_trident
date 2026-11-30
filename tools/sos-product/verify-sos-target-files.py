@@ -94,11 +94,19 @@ def check_screencast(outer, recorder, framework, services, scratch):
     manager = "android/media/projection/MediaProjectionManager"
     binder = "com/android/server/media/projection/MediaProjectionManagerService$BinderService"
     projection = "com/smartisanos/screenrecorder/a15/DarwinPhoneProjection"
+    floating = "com/smartisanos/screenrecorder/extscreen/ExtFloatingViewManager"
     check_dex_methods(outer, (
         (recorder, projection, "request(Landroid/app/Activity;)Landroid/content/Intent;",
          ("key_touch_assistant_status", f"L{manager};->createSmartisanRecorderResult")),
         (recorder, "com/smartisanos/screenrecorder/a15/DarwinConsentActivity", "onPostResume()V",
          ("requestMissingAudioPermission", "DarwinCountdown;->enqueue")),
+        (recorder, floating, "r2MountOriginalPhone()Landroid/view/View;",
+         ("ExtPaintWindow;->addWindowView", "->phoneStockAccepted", "->mExtPaintWindow")),
+        (recorder, floating, "brushButtonClicked(ZI)V",
+         ("->mIsRecording", "ExtPaintWindow;->show", "ExtPaintWindow;->hide")),
+        (recorder, floating, "uiTurnToIdleInternal()V",
+         ("ExtPaintWindow;->hide", "->brushBtnSetChecked")),
+        (recorder, floating, "cameraButtonClicked(Z)V", ("R1FrontCamera;->toggle",)),
         (framework, manager, "createSmartisanRecorderResult(Landroid/app/Activity;Z)Landroid/content/Intent;",
          ("IMediaProjectionManager;->createSmartisanRecorderProjection",)),
         (services, binder,
@@ -286,7 +294,11 @@ def main():
                 (systemui, "com/android/systemui/screenshot/GlobalScreenshot",
                  "<init>(Landroid/content/Context;Z)V", ("const/16 v5, 0x7f4",)),
                 (systemui, "com/android/systemui/statusbar/r1toast/OriginalArtwork",
-                 "apply(Landroid/content/Context;Landroid/view/View;)V", ("->getPadding", "->setPadding")),
+                 "apply(Landroid/content/Context;Landroid/view/View;)V",
+                 ("->getPadding", "->getVisibility", "->setPadding", "->setTextSize", "->setGravity")),
+                (systemui, "com/android/systemui/statusbar/notification/NotificationInflater",
+                 "isR1CoreTextRemoteView(Landroid/widget/RemoteViews;Landroid/service/notification/StatusBarNotification;)Z",
+                 ("->getLayoutId", "->contentView", "->getNotificationStyle")),
                 (systemui, "com/android/systemui/statusbar/notification/NotificationInflater$AsyncInflationTask",
                  "doInBackground([Ljava/lang/Void;)Lcom/android/systemui/statusbar/notification/NotificationInflater$InflationProgress;",
                  ("com.smartisanos.screenrecorder", "screenrecorder_channel_id", "->getChannelId")),
