@@ -31,6 +31,7 @@ TITLE_WINDOW = SETTINGS_ENTRY.parent / "ui/ExtTitleWindow.smali"
 SOUND_SETTINGS = Path(PACKAGE.replace(".", "/") + "/SettingConstant.smali")
 BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
 CAPTURE_ENTRY = BRIDGE / "DarwinConsentActivity.smali"
+PHONE_PROFILE = BRIDGE / "DarwinPhoneProfile.smali"
 BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
                 "DarwinAudioRecording", "DarwinRecorderResources"}
 RESOURCE_LOADER = Path("org/opensmartisanos/gallery/r2/StockGalleryResources.smali")
@@ -316,6 +317,11 @@ def replace_bridge(apk, work, destination):
             shutil.copyfile(imported / member, tree / member)
         adapt_settings(tree)
         adapt_capture_entry(tree)
+        # The inherited video profile was silent-only. Audio admission now belongs to the session.
+        edit(tree / PHONE_PROFILE,
+             f"from(Landroid/view/Display;II)L{BRIDGE}/DarwinR2Mixer$Profile;",
+             lambda code: replace_once(code, "    const/4 v1, -0x1\n\n"
+                                       "    if-ne p2, v1, :cond_6e\n\n", ""))
         assembled = work / "output.dex"
         subprocess.run([JAVA, "-jar", SMALI / "smali.jar", "a", "-a", "35", "-j", "3",
                         tree, "-o", assembled], check=True)
@@ -327,7 +333,7 @@ def replace_bridge(apk, work, destination):
                 if original[p] != actual[p]} == {
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
             Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, SOUND_SETTINGS, TITLE_WINDOW,
-            CAPTURE_ENTRY,
+            CAPTURE_ENTRY, PHONE_PROFILE,
         } | STOCK_ACTIVITIES.keys()
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:
