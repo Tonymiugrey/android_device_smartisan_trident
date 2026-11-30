@@ -83,7 +83,7 @@ def check_dex_methods(outer, checks, scratch):
             subprocess.run([java, "-jar", baksmali, "d", "-a", "35", "-j", "2",
                             "--classes", descriptor, "-o", work, dex_path], check=True)
             source = work / f"{class_name}.smali"
-            body = re.search(r"(?ms)^\.method [^\n]* " + re.escape(method)
+            body = re.search(r"(?ms)^\.method (?:[^\n]* )?" + re.escape(method)
                              + r"\n(.*?)^\.end method$", source.read_text())
             assert body is not None, (member, method)
             for marker in markers:
