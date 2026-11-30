@@ -142,7 +142,11 @@ def append_support_query(path):
     :cond_18"""
     assert available.count(capture_gate) == 1
     support = available.replace("available()Z", "hasTarget()Z").replace(capture_gate, "")
-    path.write_text(source + "\n\n" + support + "\n")
+    # The removed jump leaves this alias unused. Drop it before round-trip comparison.
+    support = support.replace("    :goto_2a\n", "")
+    start = methods(source)["start(Lcom/android/systemui/screenshot/scroll/R1A15ScrollClient;)"
+                            "Lcom/android/systemui/screenshot/scroll/R1ScrollPages;"]
+    path.write_text(source.replace(start, support + "\n\n" + start, 1))
 
 
 def build_primary(checkout, apk, work):
