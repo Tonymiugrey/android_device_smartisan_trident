@@ -18,6 +18,8 @@ checkout = Path.cwd()
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("release_inputs", type=Path, help="directory of pinned APK and JAR inputs")
 parser.add_argument("--lineage", action="store_true", help="inherit the complete LOS phone product")
+parser.add_argument("--held-screenshot", action="store_true",
+                    help="stage the matched R1 screenshot menu and enable its held-key entry")
 args = parser.parse_args()
 release_inputs = args.release_inputs
 artifacts = Path(os.environ["R1_BUILD_ARTIFACTS"])
@@ -50,6 +52,23 @@ for name in configs:
     destination = product / name
     destination.parent.mkdir(parents=True, exist_ok=True)
     copyfile(recipe / name, destination)
+
+if args.held_screenshot:
+    with ZipFile(product / "systemui/R1FirstMatchedSystemUI.apk") as apk:
+        required = {b"Lcom/android/systemui/screenshot/r1port/SosHeldScroll;",
+                    b"R1HeldScreenshotMenu"}
+        for name in apk.namelist():
+            if re.fullmatch(r"classes\d*\.dex", name):
+                dex = apk.read(name)
+                required = {marker for marker in required if marker not in dex}
+        assert not required, ("R1 screenshot activation requires the matched SystemUI", required)
+    with (product / "systemui/systemui.mk").open("a") as config:
+        config.write("\nPRODUCT_PRODUCT_PROPERTIES += ro.sos.r1_screenshot_chord=true\n")
+    policy = (recipe.parent.parent / "stock-systemui/first-matched/tools/held-screenshot"
+              / "activation-policy.patch")
+    subprocess.run(["git", "apply", "--check", "--whitespace=error", policy],
+                   cwd=recipe.parent.parent, check=True)
+    copyfile(policy, artifacts / "held-screenshot-device.patch")
 
 reference = "device/smartisan/trident/device.mk"
 hardware = (checkout / reference).read_text()
@@ -103,6 +122,12 @@ for source in (recipe / "tnt-platform-context.patch",
                recipe / "systemui/r1-framework-resource-id-flag.patch",
                base / "core/res/r1-74ea-power-stable-ids-f30398f9c695.txt"):
     copyfile(source, patches / source.name)
+
+if args.held_screenshot:
+    owner = base / "services/core/java/com/android/server/policy/patches/r1-held-screenshot"
+    copyfile(owner / "framework.patch", patches / "held-screenshot-framework.patch")
+    copyfile(owner / "services.patch", patches / "held-screenshot-services.patch")
+    copyfile(owner / "held-preview-lease.patch", patches / "held-screenshot-preview-lease.patch")
 
 baseline = Path(os.environ["R1_BUILD_SCRATCH"]) / "frameworks-base"
 baseline.mkdir()
@@ -166,6 +191,7 @@ report = {
     "product_install_path": "device/smartisan/trident-foundation",
     "frameworks_base_inputs": sorted(path.name for path in patches.iterdir()),
     "media_provider_input": media_provider_patch.name,
+    "held_screenshot": args.held_screenshot,
     "release_prebuilts_sha256": prebuilts,
     "task_transition": {
         "overlay": str(transition),

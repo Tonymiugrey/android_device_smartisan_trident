@@ -65,25 +65,11 @@ def check_dex_classes(outer, member, descriptors):
             assert any(dex_defines(dex, descriptor) for dex in dexes), (member, descriptor)
 
 
-def check_screencast(outer, recorder, framework, services, scratch):
+def check_dex_methods(outer, checks, scratch):
     checkout = Path(__file__).resolve().parents[5]
     java = checkout / "prebuilts/jdk/jdk21/linux-x86/bin/java"
     baksmali = checkout / "prebuilts/extract-tools/common/smali/baksmali.jar"
-    manager = "android/media/projection/MediaProjectionManager"
-    binder = "com/android/server/media/projection/MediaProjectionManagerService$BinderService"
-    projection = "com/smartisanos/screenrecorder/a15/DarwinPhoneProjection"
-    checks = (
-        (recorder, projection, "request(Landroid/app/Activity;)Landroid/content/Intent;",
-         (f"L{manager};->createSmartisanRecorderResult",)),
-        (framework, manager, "createSmartisanRecorderResult(Landroid/app/Activity;)Landroid/content/Intent;",
-         ("IMediaProjectionManager;->createSmartisanRecorderProjection",)),
-        (services, binder,
-         "createSmartisanRecorderProjection(Landroid/os/IBinder;)Landroid/media/projection/IMediaProjection;",
-         ("Binder;->getCallingUid", "ApplicationInfo;->isSystemApp", "ApplicationInfo;->isSystemExt",
-          "DevicePolicyCache;->isScreenCaptureAllowed", "getTopVisibleActivities",
-          "limitToSmartisanRecorder")),
-    )
-    with tempfile.TemporaryDirectory(prefix="screencast-", dir=scratch) as folder:
+    with tempfile.TemporaryDirectory(prefix="dex-readback-", dir=scratch) as folder:
         work = Path(folder)
         dex_path = work / "readback.dex"
         for member, class_name, method, markers in checks:
@@ -102,6 +88,23 @@ def check_screencast(outer, recorder, framework, services, scratch):
             assert body is not None, (member, method)
             for marker in markers:
                 assert marker in body[1], (member, method, marker)
+
+
+def check_screencast(outer, recorder, framework, services, scratch):
+    manager = "android/media/projection/MediaProjectionManager"
+    binder = "com/android/server/media/projection/MediaProjectionManagerService$BinderService"
+    projection = "com/smartisanos/screenrecorder/a15/DarwinPhoneProjection"
+    check_dex_methods(outer, (
+        (recorder, projection, "request(Landroid/app/Activity;)Landroid/content/Intent;",
+         (f"L{manager};->createSmartisanRecorderResult",)),
+        (framework, manager, "createSmartisanRecorderResult(Landroid/app/Activity;)Landroid/content/Intent;",
+         ("IMediaProjectionManager;->createSmartisanRecorderProjection",)),
+        (services, binder,
+         "createSmartisanRecorderProjection(Landroid/os/IBinder;)Landroid/media/projection/IMediaProjection;",
+         ("Binder;->getCallingUid", "ApplicationInfo;->isSystemApp", "ApplicationInfo;->isSystemExt",
+          "DevicePolicyCache;->isScreenCaptureAllowed", "getTopVisibleActivities",
+          "limitToSmartisanRecorder")),
+    ), scratch)
 
 
 def resource_ids(aapt2, apk):
@@ -183,6 +186,8 @@ def main():
                         help="require the stock recorder settings and audio implementation")
     parser.add_argument("--require-screencast", action="store_true",
                         help="require the paired system recorder APK and ScreenCast framework")
+    parser.add_argument("--require-held-screenshot", action="store_true",
+                        help="require the matched R1 screenshot APK, framework and product switch")
     args = parser.parse_args()
     with ZipFile(args.target_files) as package:
         names = set(package.namelist())
@@ -264,6 +269,24 @@ def main():
             check_recorder_audio(package, recorder, scratch)
         if args.require_screencast:
             check_screencast(package, recorder, framework, services, scratch)
+        if args.require_held_screenshot:
+            check_dex_classes(package, systemui, (
+                b"Lcom/android/systemui/screenshot/R1CropSurface;",
+                b"Lcom/android/systemui/screenshot/r1port/SosHeldScroll;",
+            ))
+            check_dex_classes(package, framework, (b"Lcom/android/internal/util/R1ScreenshotOwnerProof;",))
+            check_dex_classes(package, services, (b"Lcom/android/server/policy/R1ScreenshotChord;",))
+            check_dex_methods(package, (
+                (services, "com/android/server/wm/R1WindowLeaseFactory$Lease", "isValid()Z",
+                 ("isHeldPreview", "->mCurrentFocus", "->revokeLocked")),
+            ), scratch)
+            product_prop = installed(*(f"{p}/etc/build.prop" for p in product))
+            property_contexts = installed(*(f"{p}/etc/selinux/product_property_contexts"
+                                            for p in product))
+            assert "ro.sos.r1_screenshot_chord=true" in package.read(product_prop).decode().splitlines()
+            assert re.search(r"(?m)^ro\.sos\.r1_screenshot_chord\s+"
+                             r"u:object_r:r1_screenshot_chord_prop:s0\s+exact\s+bool$",
+                             package.read(property_contexts).decode()), property_contexts
         library_xml = installed(*(f"{p}/etc/permissions/r2-foundation-smartisanos.folder.xml"
                                   for p in ext))
         defaults = installed(*(f"{p}/etc/default-permissions/r2-foundation-recorder-default-permissions.xml"
@@ -281,6 +304,8 @@ def main():
               "verified_members": verified + [library_xml, defaults]}
     if args.require_screencast:
         report["screencast_verified"] = True
+    if args.require_held_screenshot:
+        report["held_screenshot_verified"] = True
     print(json.dumps(report, indent=2))
 
 

@@ -80,6 +80,9 @@ if [[ "$SOS_TARGET_PRODUCT" == lineage_trident ]]; then
 else
     apply_patch device/smartisan/trident "$inputs/trident-board-sos.patch"
 fi
+if [[ -f "$inputs/held-screenshot-device.patch" ]]; then
+    apply_patch device/smartisan/trident "$inputs/held-screenshot-device.patch"
+fi
 for patch in "$inputs/frameworks-base/"*.patch; do
     apply_patch frameworks/base "$patch"
 done
@@ -98,7 +101,11 @@ if [[ "$SOS_PREPARE_ONLY" == --prepare-only ]]; then
     exit 0
 fi
 if [[ "$SOS_BUILD_GOAL" == framework-services ]]; then
-    m -j"$R1_BUILD_SOONG_JOBS" framework-minus-apex services
+    platform_modules=(framework-minus-apex services)
+    if [[ -f "$inputs/held-screenshot-device.patch" ]]; then
+        platform_modules+=(selinux_policy)
+    fi
+    m -j"$R1_BUILD_SOONG_JOBS" "${platform_modules[@]}"
     exit 0
 fi
 touch "$R1_BUILD_OUTPUT/target-files-start"
