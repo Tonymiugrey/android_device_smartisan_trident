@@ -1,0 +1,19 @@
+diff --git a/sepolicy/private/property_contexts b/sepolicy/private/property_contexts
+--- a/sepolicy/private/property_contexts
++++ b/sepolicy/private/property_contexts
+@@ -3,3 +3,6 @@
+ persist.radio.meid             u:object_r:deviceid_prop:s0
+ ro.ril.oem.imei                u:object_r:deviceid_prop:s0
+ ro.ril.oem.meid                u:object_r:deviceid_prop:s0
++
++# R1 held screenshot opt-in
++ro.sos.r1_screenshot_chord      u:object_r:r1_screenshot_chord_prop:s0 exact bool
+diff --git a/sepolicy/private/r1_screenshot_chord.te b/sepolicy/private/r1_screenshot_chord.te
+new file mode 100644
+--- /dev/null
++++ b/sepolicy/private/r1_screenshot_chord.te
+@@ -0,0 +1,4 @@
++# Read-only flag set by the matching product configuration.
++product_internal_prop(r1_screenshot_chord_prop)
++get_prop(system_server, r1_screenshot_chord_prop)
++get_prop(platform_app, r1_screenshot_chord_prop)
