@@ -33,6 +33,8 @@ BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
 CAPTURE_ENTRY = BRIDGE / "DarwinConsentActivity.smali"
 PHONE_PROFILE = BRIDGE / "DarwinPhoneProfile.smali"
 PHONE_ENTRY = BRIDGE / "DarwinStockPhoneEntry.smali"
+PHONE_WINDOW = BRIDGE / "DarwinPhoneWindow.smali"
+SURFACE_ROLE = BRIDGE / "DarwinPhoneWindow$SurfaceRole.smali"
 BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
                 "DarwinAudioRecording", "DarwinRecorderResources"}
 RESOURCE_LOADER = Path("org/opensmartisanos/gallery/r2/StockGalleryResources.smali")
@@ -189,6 +191,98 @@ def adapt_settings(tree):
     return-void
 .end method
 """)
+
+
+def restore_stock_brush(tree):
+    manager = f"L{SETTINGS_ENTRY.with_suffix('')};"
+    ui = TITLE_WINDOW.parent
+    title = f"L{TITLE_WINDOW.with_suffix('')};"
+    paint = f"L{ui}/ExtPaintWindow;"
+    floating = f"L{ui}/ExtFloatingWindow;"
+    role = f"L{SURFACE_ROLE.with_suffix('')};"
+    paint_field = f"{manager}->mExtPaintWindow:{paint}"
+    title_field = f"{manager}->mExtTitleWindow:{title}"
+    paint_role = f"{role}->PAINT:{role}"
+    roles_method = f"$values()[{role}"
+
+    enum_file = tree / SURFACE_ROLE
+    front = f".field public static final enum FRONT_CAMERA:{role}"
+    enum_file.write_text(replace_once(enum_file.read_text(), front,
+        front + f"\n\n.field public static final enum PAINT:{role}"))
+    edit(enum_file, "<clinit>()V", lambda code: replace_once(code,
+        f"    invoke-static {{}}, {role}->{roles_method}", f"""    new-instance v0, {role}
+    const-string v1, "PAINT"
+    const/4 v2, 0x5
+    invoke-direct {{v0, v1, v2}}, {role}-><init>(Ljava/lang/String;I)V
+    sput-object v0, {paint_role}
+
+    invoke-static {{}}, {role}->{roles_method}"""))
+    edit(enum_file, roles_method, lambda code: replace_once(
+        replace_once(code, "    .registers 5", "    .registers 6"),
+        f"    filled-new-array {{v0, v1, v2, v3, v4}}, [{role}", f"""    sget-object v5, {paint_role}
+    filled-new-array/range {{v0 .. v5}}, [{role}"""))
+
+    edit(tree / PHONE_WINDOW, f"stockRole(Ljava/lang/Object;){role}", lambda code: replace_once(
+        code, "    :cond_f\n", f"""    :cond_f
+    const-class v1, {paint}
+    if-ne p0, v1, :not_stock_paint
+    sget-object p0, {paint_role}
+    return-object p0
+
+    :not_stock_paint
+"""))
+
+    # Mount the hidden drawing surface first, below the recorder controls.
+    edit(tree / SETTINGS_ENTRY, "r2MountOriginalPhone()Landroid/view/View;",
+         lambda code: replace_once(code, f"    new-instance v0, {title}", f"""    new-instance v0, {paint}
+    invoke-direct {{v0, v1}}, {paint}-><init>(Landroid/content/Context;)V
+    invoke-virtual {{v0}}, {paint}->addWindowView()V
+    invoke-virtual {{v0}}, {floating}->r2ActualFloatingView()Landroid/view/View;
+    move-result-object v2
+    invoke-static {{v0, v2}}, L{BRIDGE}/DarwinPhoneWindow;->phoneStockAccepted(Ljava/lang/Object;Landroid/view/View;)Z
+    move-result v3
+    if-eqz v3, :no_paint_surface
+    iput-object v0, p0, {paint_field}
+
+    :no_paint_surface
+    new-instance v0, {title}"""))
+
+    edit(tree / TITLE_WINDOW, "initRedLayout(Landroid/view/ViewGroup;)V",
+         lambda code: replace_once(code, f"    iget-object v1, p0, {title}->mBtnRedBrush:Landroid/widget/CheckBox;\n\n"
+            "    invoke-virtual {v1, v0}, Landroid/widget/CheckBox;->setEnabled(Z)V\n\n", ""))
+    edit(tree / SETTINGS_ENTRY, "brushButtonClicked(ZI)V",
+         lambda code: replace_once(code, "    .registers 5\n", f"""    .registers 5
+
+    iget-object v0, p0, {paint_field}
+    if-eqz v0, :reject_stock_brush
+    if-eqz p1, :allow_stock_brush
+    iget-boolean v0, p0, {manager}->mIsRecording:Z
+    if-nez v0, :allow_stock_brush
+
+    :reject_stock_brush
+    if-eqz p1, :ignore_stock_brush
+    iget-object v0, p0, {title_field}
+    const/4 v1, 0x0
+    invoke-virtual {{v0, v1}}, {title}->brushBtnSetChecked(Z)V
+    :ignore_stock_brush
+    return-void
+
+    :allow_stock_brush
+"""))
+    clear = f"""    iget-object v1, p0, {paint_field}
+    if-eqz v1, :paint_cleared
+    invoke-virtual {{v1}}, {paint}->hide()V
+    :paint_cleared
+"""
+    edit(tree / SETTINGS_ENTRY, "hideFloatingView(I)V", lambda code: replace_once(code,
+        "    .line 359\n", clear.replace("v1", "v2") + "\n    .line 359\n"))
+    edit(tree / SETTINGS_ENTRY, "uiTurnToIdleInternal()V", lambda code: replace_once(code,
+        f"    iput-boolean v0, p0, {manager}->mIsRecording:Z\n",
+        f"""    iput-boolean v0, p0, {manager}->mIsRecording:Z
+    iput-boolean v0, p0, {manager}->mBrushIsChecked:Z
+{clear}    iget-object v1, p0, {title_field}
+    invoke-virtual {{v1, v0}}, {title}->brushBtnSetChecked(Z)V
+"""))
 
 
 def adapt_capture_entry(tree):
@@ -360,6 +454,7 @@ def replace_bridge(apk, work, destination):
             (tree / member).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(imported / member, tree / member)
         adapt_settings(tree)
+        restore_stock_brush(tree)
         adapt_capture_entry(tree)
         # A launcher tap can reopen the idle stock panel hidden by its settings page.
         edit(tree / PHONE_ENTRY, "alreadyOwned(Landroid/app/Service;I)Z",
@@ -393,7 +488,7 @@ def replace_bridge(apk, work, destination):
                 if original[p] != actual[p]} == {
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
             Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, SOUND_SETTINGS, TITLE_WINDOW,
-            CAPTURE_ENTRY, PHONE_PROFILE, PHONE_ENTRY,
+            CAPTURE_ENTRY, PHONE_PROFILE, PHONE_ENTRY, PHONE_WINDOW, SURFACE_ROLE,
         } | STOCK_ACTIVITIES.keys()
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:
