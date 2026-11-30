@@ -96,11 +96,16 @@ def check_screencast(outer, recorder, framework, services, scratch):
     projection = "com/smartisanos/screenrecorder/a15/DarwinPhoneProjection"
     floating = "com/smartisanos/screenrecorder/extscreen/ExtFloatingViewManager"
     overlay = "com/smartisanos/screenrecorder/a15/DarwinPhoneWindow"
+    permissions = "com/smartisanos/screenrecorder/permission/PermissionsActivity"
     check_dex_methods(outer, (
         (recorder, projection, "request(Landroid/app/Activity;)Landroid/content/Intent;",
          ("key_touch_assistant_status", f"L{manager};->createSmartisanRecorderResult")),
         (recorder, "com/smartisanos/screenrecorder/a15/DarwinConsentActivity", "onPostResume()V",
          ("requestMissingAudioPermission", "DarwinCountdown;->enqueue")),
+        (recorder, permissions, "onCreate(Landroid/os/Bundle;)V",
+         ("android.permission.RECORD_AUDIO", "0x20d4", "Activity;->requestPermissions")),
+        (recorder, permissions, "onRequestPermissionsResult(I[Ljava/lang/String;[I)V",
+         ("0x20d4", "->checkSelfPermission", "r1_audio_request_blocked", "->sendResult")),
         (recorder, floating, "r2MountOriginalPhone()Landroid/view/View;",
          ("ExtPaintWindow;->addWindowView", "->phoneStockAccepted", "->mExtPaintWindow")),
         (recorder, floating, "brushButtonClicked(ZI)V",

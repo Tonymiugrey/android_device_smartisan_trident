@@ -29,6 +29,7 @@ SETTINGS_ENTRY = Path(PACKAGE.replace(".", "/") + "/extscreen/ExtFloatingViewMan
 SETTINGS_HANDLER = SETTINGS_ENTRY.with_name("ExtFloatingViewManager$1.smali")
 TITLE_WINDOW = SETTINGS_ENTRY.parent / "ui/ExtTitleWindow.smali"
 SOUND_SETTINGS = Path(PACKAGE.replace(".", "/") + "/SettingConstant.smali")
+PERMISSIONS = SOUND_SETTINGS.with_name("permission") / "PermissionsActivity.smali"
 BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
 CAPTURE_ENTRY = BRIDGE / "DarwinConsentActivity.smali"
 SAVED_NOTICE = BRIDGE / "DarwinR2SavedNotice.smali"
@@ -192,6 +193,97 @@ def adapt_settings(tree):
     return-void
 .end method
 """)
+
+
+def adapt_record_audio_permission(tree):
+    activity = f"L{PERMISSIONS.with_suffix('')};"
+    path = tree / PERMISSIONS
+    field = "r1AudioRationaleAtRequest:Z"
+    db = f"L{BRIDGE.parent}/utils/DatabaseUtils;"
+    flags = "# instance fields\n"
+    path.write_text(replace_once(path.read_text(), flags, flags + f".field private {field}\n\n"))
+    read_request = f"""    invoke-virtual {{p1, v0}}, Landroid/content/Intent;->getStringArrayExtra(Ljava/lang/String;)[Ljava/lang/String;
+
+    move-result-object p1
+"""
+    edit(path, "onCreate(Landroid/os/Bundle;)V", lambda code: replace_once(
+        code, read_request, read_request + f"""
+    if-eqz p1, :legacy_permission
+    array-length v0, p1
+    const/4 v1, 0x1
+    if-ne v0, v1, :legacy_permission
+    const/4 v0, 0x0
+    aget-object v0, p1, v0
+    const-string v2, "android.permission.RECORD_AUDIO"
+    invoke-virtual {{v2, v0}}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :legacy_permission
+
+    invoke-virtual {{p0, v2}}, Landroid/app/Activity;->checkSelfPermission(Ljava/lang/String;)I
+    move-result v0
+    if-nez v0, :request_record_audio
+    invoke-direct {{p0, v1}}, {activity}->sendResult(I)V
+    return-void
+
+    :request_record_audio
+    invoke-virtual {{p0, v2}}, Landroid/app/Activity;->shouldShowRequestPermissionRationale(Ljava/lang/String;)Z
+    move-result v0
+    iput-boolean v0, p0, {activity}->{field}
+    const/16 v0, 0x20d4
+    invoke-virtual {{p0, p1, v0}}, Landroid/app/Activity;->requestPermissions([Ljava/lang/String;I)V
+    return-void
+
+    :legacy_permission
+"""))
+    callback = """    invoke-super {p0, p1, p2, p3}, Landroid/app/Activity;->onRequestPermissionsResult(I[Ljava/lang/String;[I)V
+"""
+    edit(path, "onRequestPermissionsResult(I[Ljava/lang/String;[I)V", lambda code: replace_once(
+        code, callback, callback + f"""
+    const/16 v0, 0x20d4
+    if-ne p1, v0, :legacy_permission
+    const/4 v0, 0x0
+    const/4 v1, 0x1
+    if-eqz p3, :record_audio_denied
+    array-length v2, p3
+    if-ne v2, v1, :record_audio_denied
+    aget v2, p3, v0
+    const-string v3, "android.permission.RECORD_AUDIO"
+    if-nez v2, :check_record_audio_retry
+    invoke-virtual {{p0, v3}}, Landroid/app/Activity;->checkSelfPermission(Ljava/lang/String;)I
+    move-result v2
+    if-nez v2, :record_audio_denied
+    invoke-direct {{p0, v1}}, {activity}->sendResult(I)V
+    return-void
+
+    :check_record_audio_retry
+    invoke-virtual {{p0, v3}}, Landroid/app/Activity;->shouldShowRequestPermissionRationale(Ljava/lang/String;)Z
+    move-result v2
+    iget-object p2, p0, {activity}->mDatabase:{db}
+    const-string p1, "r1_audio_request_blocked"
+    if-nez v2, :record_audio_retryable
+
+    iget-boolean v2, p0, {activity}->{field}
+    if-eqz v2, :check_previous_audio_block
+    invoke-virtual {{p2, p1, v1}}, {db}->updateValueToDB(Ljava/lang/String;I)I
+    goto :record_audio_denied
+
+    :record_audio_retryable
+    invoke-virtual {{p2, p1, v0}}, {db}->updateValueToDB(Ljava/lang/String;I)I
+    goto :record_audio_denied
+
+    :check_previous_audio_block
+    invoke-virtual {{p2, p1, v0}}, {db}->getValueFromDB(Ljava/lang/String;I)I
+    move-result v2
+    if-ne v2, v1, :record_audio_denied
+    invoke-direct {{p0}}, {activity}->showPermissionDialog()V
+    return-void
+
+    :record_audio_denied
+    invoke-direct {{p0, v0}}, {activity}->sendResult(I)V
+    return-void
+
+    :legacy_permission
+"""))
 
 
 def restore_stock_recording_controls(tree):
@@ -586,6 +678,7 @@ def replace_bridge(apk, work, destination, trace_recording_stop=False):
             (tree / member).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(imported / member, tree / member)
         adapt_settings(tree)
+        adapt_record_audio_permission(tree)
         restore_stock_recording_controls(tree)
         adapt_capture_entry(tree)
         adapt_saved_notice(tree)
@@ -634,6 +727,7 @@ def replace_bridge(apk, work, destination, trace_recording_stop=False):
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
             Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, SOUND_SETTINGS, TITLE_WINDOW,
             CAPTURE_ENTRY, SAVED_NOTICE, PHONE_PROFILE, PHONE_ENTRY, PHONE_WINDOW, SURFACE_ROLE,
+            PERMISSIONS,
         } | STOCK_ACTIVITIES.keys() | ({countdown} if trace_recording_stop else set())
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:
