@@ -25,6 +25,7 @@ NOTIFICATION_TASK = NOTIFICATION_INFLATER.with_name("NotificationInflater$AsyncI
 NOTIFICATION_WRAPPER = NOTIFICATION_INFLATER.with_name("NotificationHeaderViewWrapper.smali")
 NOTIFICATION_VIEW_WRAPPER = NOTIFICATION_INFLATER.with_name("NotificationViewWrapper.smali")
 NOTIFICATION_UTIL = SYSTEM_UI / "util/NotificationUtil.smali"
+BITMAP_UTIL = NOTIFICATION_UTIL.with_name("BitmapUtil.smali")
 METHOD = re.compile(r"(?ms)^\.method .*?^\.end method$")
 DEX = re.compile(r"classes(\d*)\.dex$")
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:RSA|SF|DSA|EC))", re.I)
@@ -178,6 +179,55 @@ def adapt_feedback(tree):
 
 
 def adapt_notification_icons(tree):
+    path = tree / BITMAP_UTIL
+    source = path.read_text()
+    signature = "isWhiteDrawable(Landroid/graphics/drawable/Drawable;)Z"
+    previous = methods(source)[signature]
+    original = previous.replace("public static isWhiteDrawable",
+                                "private static r1MeasureWhiteDrawable", 1)
+    assert original != previous
+    # Keep the stock pixel test, but never pass an Android 15 hardware bitmap
+    # into its software Canvas or replace the bitmap rendered by the card.
+    path.write_text(source.replace(previous, f""".method public static {signature}
+    .registers 5
+
+    :r1_try_start
+    instance-of v0, p0, Landroid/graphics/drawable/BitmapDrawable;
+    if-eqz v0, :r1_measure
+    move-object v0, p0
+    check-cast v0, Landroid/graphics/drawable/BitmapDrawable;
+    invoke-virtual {{v0}}, Landroid/graphics/drawable/BitmapDrawable;->getBitmap()Landroid/graphics/Bitmap;
+    move-result-object v0
+    if-eqz v0, :r1_unreadable
+    invoke-virtual {{v0}}, Landroid/graphics/Bitmap;->getConfig()Landroid/graphics/Bitmap$Config;
+    move-result-object v1
+    sget-object v2, Landroid/graphics/Bitmap$Config;->HARDWARE:Landroid/graphics/Bitmap$Config;
+    if-ne v1, v2, :r1_measure
+    sget-object v1, Landroid/graphics/Bitmap$Config;->ARGB_8888:Landroid/graphics/Bitmap$Config;
+    const/4 v2, 0x0
+    invoke-virtual {{v0, v1, v2}}, Landroid/graphics/Bitmap;->copy(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;
+    move-result-object v0
+    if-eqz v0, :r1_unreadable
+    new-instance v1, Landroid/graphics/drawable/BitmapDrawable;
+    invoke-direct {{v1, v0}}, Landroid/graphics/drawable/BitmapDrawable;-><init>(Landroid/graphics/Bitmap;)V
+    move-object p0, v1
+
+    :r1_measure
+    invoke-static {{p0}}, Lcom/android/systemui/util/BitmapUtil;->r1MeasureWhiteDrawable(Landroid/graphics/drawable/Drawable;)Z
+    move-result v0
+    :r1_try_end
+    .catch Ljava/lang/IllegalArgumentException; {{:r1_try_start .. :r1_try_end}} :r1_unsupported_drawable
+    return v0
+
+    :r1_unsupported_drawable
+    move-exception v0
+    :r1_unreadable
+    const/4 v0, 0x0
+    return v0
+.end method
+
+{original}""", 1))
+
     # The inflater already accepts standard templates from ordinary apps.
     # Use the same scope when choosing their stock view wrapper.
     edit_method(tree / NOTIFICATION_VIEW_WRAPPER,
@@ -426,7 +476,7 @@ def build_primary(checkout, apk, work):
     readback = work / "primary-readback"
     run(*command, tools / "baksmali.jar", "d", "-a", "35", "-j", "2", after, "-o", readback)
     changed = {SCREENSHOT / p for p in (*REVIEW_CLASSES, "GlobalScreenshot.smali", "R1CropSurface.smali", PREPARED)}
-    changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER, NOTIFICATION_TASK,
+    changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER, NOTIFICATION_TASK, BITMAP_UTIL,
                     NOTIFICATION_WRAPPER, NOTIFICATION_VIEW_WRAPPER, NOTIFICATION_UTIL))
     assert set(original) | changed == {p.relative_to(readback) for p in readback.rglob("*.smali")}
     for path in original.keys() - changed:

@@ -318,7 +318,19 @@ def main():
                 (systemui, "com/android/systemui/statusbar/notification/NotificationInflater$AsyncInflationTask",
                  "doInBackground([Ljava/lang/Void;)Lcom/android/systemui/statusbar/notification/NotificationInflater$InflationProgress;",
                  ("com.smartisanos.screenrecorder", "screenrecorder_channel_id", "->getChannelId")),
+                (systemui, "com/android/systemui/statusbar/notification/NotificationHeaderViewWrapper",
+                 "resolveHeaderViews()V", ("->updateIconColorFilter",)),
+                (systemui, "com/android/systemui/util/NotificationUtil",
+                 "setIconColorFilter(Landroid/view/View;ILandroid/graphics/PorterDuff$Mode;Z)V",
+                 ("->isWhiteDrawable", "smartisan_notification_icon_bg", "->setBackgroundResource",
+                  "->setPadding", "->clearColorFilter")),
+                (systemui, "com/android/systemui/util/BitmapUtil",
+                 "isWhiteDrawable(Landroid/graphics/drawable/Drawable;)Z",
+                 ("->HARDWARE", "->ARGB_8888", "Bitmap;->copy", "->r1MeasureWhiteDrawable",
+                  "IllegalArgumentException")),
             ), scratch)
+            with ZipFile(BytesIO(package.read(framework_res))) as resources_apk:
+                assert "res/drawable/smartisan_notification_icon_bg.xml" in resources_apk.namelist()
             product_prop = installed(*(f"{p}/etc/build.prop" for p in product))
             property_contexts = installed(*(f"{p}/etc/selinux/product_property_contexts"
                                             for p in product))
