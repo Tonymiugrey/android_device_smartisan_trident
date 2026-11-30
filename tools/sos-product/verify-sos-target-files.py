@@ -240,6 +240,9 @@ def main():
                     for p in ext))
         gallery = installed(*(f"{p}/app/R2FoundationGallery/R2FoundationGallery.apk"
                               for p in product))
+        editor = installed(*(f"{p}/app/R1FoundationScreenshotEditor/GallerySmartisan.apk"
+                              for p in ext))
+        assert all(f"{p}/app/GallerySmartisan/GallerySmartisan.apk" not in names for p in ext)
         systemui = installed(*(f"{p}/priv-app/R1FoundationSystemUI/R1FoundationSystemUI.apk"
                                for p in ext))
         keyguard = installed(*(f"{p}/priv-app/R1FoundationKeyguard/R1FoundationKeyguard.apk"
@@ -252,6 +255,7 @@ def main():
         resources = "SYSTEM/etc/smartisan-ui/r2-framework-smartisanos-res.apk"
         for name, source, core_only in (
             (gallery, "R2GallerySmartisan.apk", True),
+            (editor, "screenshot-editor/GallerySmartisan.apk", True),
             (systemui, "systemui/R1FirstMatchedSystemUI.apk", True),
             (keyguard, "keyguard/R1Keyguard.apk", True),
             (wallpapers, "keyguard/R1StockKeyguardWallpapers.apk", True),
@@ -261,7 +265,7 @@ def main():
         ):
             read_package(package, name, args.release_inputs / source, core_only,
                          asset_prefix="assets/stock_filters/" if name == gallery else None,
-                         verify_payload=name in (gallery, recorder))
+                         verify_payload=name in (gallery, editor, recorder))
         check_dex_classes(package, gallery, (b"Lcom/android/gallery3d/photoeditor/StockPhotoEditorShare;",))
         check_dex_classes(package, library, (
             b"Lsmartisanos/api/VibratorSmt;",
@@ -286,7 +290,7 @@ def main():
         check_dex_classes(package, services, (b"Lcom/android/server/pm/SmartisanShareRecommendations;",))
         scratch = os.environ.get("R1_BUILD_SCRATCH", args.target_files.parent)
         check_resolver_resources(package, framework_res, scratch, args.resolver_framework)
-        verified = [gallery, systemui, keyguard, wallpapers, recorder, library, resources,
+        verified = [gallery, editor, systemui, keyguard, wallpapers, recorder, library, resources,
                     framework, services, framework_res]
         if args.product == "lineage_trident":
             overlay = installed(*(f"{p}/overlay/framework-res__lineage_trident__auto_generated_rro_product.apk"
@@ -311,6 +315,10 @@ def main():
                  "<init>(Landroid/content/Context;Z)V", ("const/16 v5, 0x7f4",)),
                 (systemui, "com/android/systemui/qs/tiles/ScreenshotTile$2", "run()V",
                  ("0x13e", "->sendEvent(IIIJJZ)V")),
+                (editor, "com/android/gallery3d/photoeditor/PhotoEditor3",
+                 "onCreate(Landroid/os/Bundle;)V", ("Activity;->requestWindowFeature",)),
+                (editor, "com/android/gallery3d/photoeditor/R1ScopedEditor",
+                 "load()V", ("BitmapFactory$Options;->inMutable",)),
                 (systemui, "com/android/systemui/screenshot/r1standard/R1ShortSavedVisual",
                  "open(Landroid/graphics/Bitmap;)Z", ("0x7f4", "->createWindowContext", "->setType")),
                 (systemui, "com/android/systemui/screenshot/r1standard/R1LegacySavedPreview$Slot",

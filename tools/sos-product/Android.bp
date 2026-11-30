@@ -15,6 +15,17 @@ android_app_import {
     dex_preopt: { enabled: false },
 }
 
+android_app_import {
+    name: "R1FoundationScreenshotEditor",
+    apk: "screenshot-editor/GallerySmartisan.apk",
+    filename: "GallerySmartisan.apk",
+    certificate: "platform",
+    system_ext_specific: true,
+    uses_libs: ["SmartisanUiRuntime"],
+    overrides: ["GallerySmartisan"],
+    dex_preopt: { enabled: false },
+}
+
 dex_import {
     name: "SmartisanR2FoundationFramework",
     jars: ["smartisanos.jar"],

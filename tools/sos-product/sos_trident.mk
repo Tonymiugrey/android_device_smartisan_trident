@@ -14,7 +14,7 @@ $(call inherit-product,device/smartisan/trident/stock-media/product.mk)
 
 # LineageActivityManager reads lineagesettings while installing system providers.
 PRODUCT_PACKAGES += \
-    GallerySmartisan \
+    R1FoundationScreenshotEditor \
     LineageSettingsProvider
 
 PRODUCT_RELEASE_CONFIG_MAPS += device/smartisan/trident/stock-systemui/release/release_config_map.textproto

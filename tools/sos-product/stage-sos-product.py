@@ -156,7 +156,7 @@ assert values["name"] == expected_product and values["device"] == "trident"
 assert values["pin_resource_ids"] == "true"
 packages = set(values["packages"].split())
 selected = ("R1FoundationSystemUI", "R1FoundationKeyguard", "R2FoundationScreenRecorder",
-            "R2FoundationGallery", "GallerySmartisan", "SmartisanAmapLocation",
+            "R2FoundationGallery", "R1FoundationScreenshotEditor", "SmartisanAmapLocation",
             "SmartisanWeatherRevived", "SmartisanUiRuntime", "LineageSettingsProvider")
 assert set(selected) <= packages
 excluded_probes = () if args.lineage else test_modules
