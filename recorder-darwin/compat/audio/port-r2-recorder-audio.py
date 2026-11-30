@@ -30,6 +30,7 @@ SETTINGS_HANDLER = SETTINGS_ENTRY.with_name("ExtFloatingViewManager$1.smali")
 TITLE_WINDOW = SETTINGS_ENTRY.parent / "ui/ExtTitleWindow.smali"
 SOUND_SETTINGS = Path(PACKAGE.replace(".", "/") + "/SettingConstant.smali")
 BRIDGE = Path(PACKAGE.replace(".", "/")) / "a15"
+CAPTURE_ENTRY = BRIDGE / "DarwinConsentActivity.smali"
 BRIDGE_NAMES = {"DarwinPhoneProjection", "DarwinPhoneEncoder", "DarwinStagedVideo",
                 "DarwinAudioRecording", "DarwinRecorderResources"}
 RESOURCE_LOADER = Path("org/opensmartisanos/gallery/r2/StockGalleryResources.smali")
@@ -184,6 +185,61 @@ def adapt_settings(tree):
 """)
 
 
+def adapt_capture_entry(tree):
+    activity = tree / CAPTURE_ENTRY
+
+    def defer_request(code):
+        start = code.index("    :cond_42\n    :try_start_42")
+        end = code.index("    :cond_72\n", start)
+        assert "->startActivityForResult(" in code[start:end]
+        return code[:start] + "    :cond_42\n    return-void\n\n" + code[end:]
+
+    edit(activity, "onCreate(Landroid/os/Bundle;)V", defer_request)
+    edit(activity, "onActivityResult(IILandroid/content/Intent;)V", lambda unused: "")
+    activity.write_text(activity.read_text() + f"""
+.method protected onPostResume()V
+    .registers 4
+
+    invoke-super {{p0}}, Landroid/app/Activity;->onPostResume()V
+    iget-object v0, p0, L{BRIDGE}/DarwinConsentActivity;->request:L{BRIDGE}/DarwinCountdown$Request;
+    if-eqz v0, :done
+    iget-object v1, v0, L{BRIDGE}/DarwinCountdown$Request;->resultActivity:Landroid/app/Activity;
+    if-ne v1, p0, :done
+    iget-boolean v1, v0, L{BRIDGE}/DarwinCountdown$Request;->askSent:Z
+    if-nez v1, :done
+
+    const/4 v1, 0x1
+    iput-boolean v1, v0, L{BRIDGE}/DarwinCountdown$Request;->askSent:Z
+
+    :try_start
+    invoke-static {{p0}}, L{BRIDGE}/DarwinPhoneProjection;->request(Landroid/app/Activity;)Landroid/content/Intent;
+    move-result-object v1
+    if-eqz v1, :abort
+    invoke-static {{p0, v0, v1}}, L{BRIDGE}/DarwinCountdown;->enqueue(Landroid/app/Activity;L{BRIDGE}/DarwinCountdown$Request;Landroid/content/Intent;)Z
+    move-result v1
+    :try_end
+    .catch Ljava/lang/RuntimeException; {{:try_start .. :try_end}} :failed
+    .catch Ljava/lang/LinkageError; {{:try_start .. :try_end}} :failed
+    if-nez v1, :finish
+    goto :abort
+
+    :failed
+    move-exception v1
+    const-string v2, "DarwinScreenCast"
+    invoke-static {{v2, v1}}, Landroid/util/Log;->w(Ljava/lang/String;Ljava/lang/Throwable;)I
+
+    :abort
+    invoke-static {{v0}}, L{BRIDGE}/DarwinCountdown;->abort(L{BRIDGE}/DarwinCountdown$Request;)V
+
+    :finish
+    invoke-virtual {{p0}}, L{BRIDGE}/DarwinConsentActivity;->finish()V
+
+    :done
+    return-void
+.end method
+""")
+
+
 def compile_bridge(work):
     stubs = work / "stubs"
     stubs.mkdir()
@@ -202,6 +258,16 @@ public interface SettingConstant {{
     int RECORD_SOUND_MIC = 1;
     int RECORD_SOUND_MEDIA = android.media.MediaRecorder.getAudioSourceMax() + 1;
 }}
+""")
+    # Compile-time declaration only. The runtime implementation is in recorder-screencast.patch.
+    (stubs / "MediaProjectionManager.java").write_text("""
+package android.media.projection;
+import android.app.Activity;
+import android.content.Intent;
+public class MediaProjectionManager {
+    public native Intent createSmartisanRecorderResult(Activity activity);
+    public native MediaProjection getMediaProjection(int resultCode, Intent data);
+}
 """)
     sdk = Path("prebuilts/sdk/35/public/android.jar")
     java = work / "classes"
@@ -249,6 +315,7 @@ def replace_bridge(apk, work, destination):
             (tree / member).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(imported / member, tree / member)
         adapt_settings(tree)
+        adapt_capture_entry(tree)
         assembled = work / "output.dex"
         subprocess.run([JAVA, "-jar", SMALI / "smali.jar", "a", "-a", "35", "-j", "3",
                         tree, "-o", assembled], check=True)
@@ -260,6 +327,7 @@ def replace_bridge(apk, work, destination):
                 if original[p] != actual[p]} == {
             Path(SETTINGS + ".smali"), Path(SETTINGS + "$2.smali"),
             Path(SETTINGS + "$4.smali"), SETTINGS_ENTRY, SETTINGS_HANDLER, SOUND_SETTINGS, TITLE_WINDOW,
+            CAPTURE_ENTRY,
         } | STOCK_ACTIVITIES.keys()
         assert all(actual[p] == value for p, value in replacements.items())
         with ZipFile(destination, "x") as result:

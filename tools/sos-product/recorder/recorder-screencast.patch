@@ -1,0 +1,176 @@
+--- a/media/java/android/media/projection/IMediaProjectionManager.aidl
++++ b/media/java/android/media/projection/IMediaProjectionManager.aidl
+@@ -231,4 +231,7 @@
+             + ".permission.MANAGE_MEDIA_PROJECTION)")
+     oneway void notifyCaptureBoundsChanged(int contentToRecord, int targetProcessUid,
+             in Rect captureBounds);
++
++    // System recorder's foreground, one-shot phone recording request.
++    IMediaProjection createSmartisanRecorderProjection(in IBinder activityToken);
+ }
+--- a/media/java/android/media/projection/MediaProjectionManager.java
++++ b/media/java/android/media/projection/MediaProjectionManager.java
+@@ -24,6 +24,7 @@
+ import android.app.Activity;
+ import android.app.ActivityOptions.LaunchCookie;
+ import android.compat.annotation.ChangeId;
++import android.compat.annotation.UnsupportedAppUsage;
+ import android.compat.annotation.Disabled;
+ import android.compat.annotation.Overridable;
+ import android.content.ComponentName;
+@@ -280,6 +281,22 @@
+         return new MediaProjection(mContext, IMediaProjection.Stub.asInterface(projection));
+     }
+
++    /** @hide Requests a single default-display projection for the foreground system recorder. */
++    @UnsupportedAppUsage
++    @Nullable
++    public Intent createSmartisanRecorderResult(@NonNull Activity activity) {
++        try {
++            final IMediaProjection projection =
++                    mService.createSmartisanRecorderProjection(activity.getActivityToken());
++            if (projection == null) {
++                return null;
++            }
++            return new Intent().putExtra(EXTRA_MEDIA_PROJECTION, projection.asBinder());
++        } catch (RemoteException e) {
++            throw e.rethrowFromSystemServer();
++        }
++    }
++
+     /**
+      * Get the {@link MediaProjectionInfo} for the active {@link MediaProjection}.
+      * @hide
+--- a/services/core/java/com/android/server/media/projection/MediaProjectionManagerService.java
++++ b/services/core/java/com/android/server/media/projection/MediaProjectionManagerService.java
+@@ -39,6 +39,8 @@
+ import android.app.ActivityOptions.LaunchCookie;
+ import android.app.AppOpsManager;
+ import android.app.IProcessObserver;
++import android.app.KeyguardManager;
++import android.app.admin.DevicePolicyCache;
+ import android.app.compat.CompatChanges;
+ import android.compat.annotation.ChangeId;
+ import android.compat.annotation.EnabledSince;
+@@ -71,6 +73,7 @@
+ import android.os.RemoteException;
+ import android.os.SystemClock;
+ import android.os.UserHandle;
++import android.os.UserManager;
+ import android.util.ArrayMap;
+ import android.util.Slog;
+ import android.view.ContentRecordingSession;
+@@ -83,11 +86,14 @@
+ import com.android.server.LocalServices;
+ import com.android.server.SystemService;
+ import com.android.server.Watchdog;
++import com.android.server.wm.ActivityAssistInfo;
++import com.android.server.wm.ActivityTaskManagerInternal;
+ import com.android.server.wm.WindowManagerInternal;
+
+ import java.io.FileDescriptor;
+ import java.io.PrintWriter;
+ import java.time.Duration;
++import java.util.List;
+ import java.util.Map;
+ import java.util.Objects;
+
+@@ -103,6 +109,10 @@
+         implements Watchdog.Monitor {
+     private static final boolean REQUIRE_FG_SERVICE_FOR_PROJECTION = true;
+     private static final String TAG = "MediaProjectionManagerService";
++    private static final String SMARTISAN_RECORDER_PACKAGE = "com.smartisanos.screenrecorder";
++    private static final ComponentName SMARTISAN_RECORDER_ENTRY = new ComponentName(
++            SMARTISAN_RECORDER_PACKAGE, SMARTISAN_RECORDER_PACKAGE + ".a15.DarwinConsentActivity");
++    private static final long SMARTISAN_RECORDER_START_TIMEOUT_MS = 10_000;
+
+     /**
+      * Determines how to respond to an app re-using a consent token; either failing or allowing the
+@@ -747,6 +757,49 @@
+                     processUid, packageName, type, isPermanentGrant, callingUser, displayId);
+         }
+
++        @Override
++        public IMediaProjection createSmartisanRecorderProjection(IBinder activityToken) {
++            final int uid = Binder.getCallingUid();
++            final UserHandle user = Binder.getCallingUserHandle();
++            final int userId = user.getIdentifier();
++            final long identity = Binder.clearCallingIdentity();
++            try {
++                final ApplicationInfo recorder = mPackageManager.getApplicationInfoAsUser(
++                        SMARTISAN_RECORDER_PACKAGE, ApplicationInfoFlags.of(0), user);
++                if (recorder.uid != uid || !recorder.isSystemApp() || !recorder.isSystemExt()) {
++                    throw new SecurityException("System recorder required");
++                }
++
++                final var keyguard = mContext.getSystemService(KeyguardManager.class);
++                final var userManager = mContext.getSystemService(UserManager.class);
++                final var activityTasks = LocalServices.getService(ActivityTaskManagerInternal.class);
++                if (activityToken == null || userId != mActivityManagerInternal.getCurrentUserId()
++                        || keyguard.isDeviceLocked(userId) || !userManager.isUserUnlocked(user)
++                        || !DevicePolicyCache.getInstance().isScreenCaptureAllowed(userId)
++                        || !activityTasks.hasResumedActivity(uid)) {
++                    return null;
++                }
++                final List<ActivityAssistInfo> visible = activityTasks.getTopVisibleActivities();
++                if (visible.isEmpty()) {
++                    return null;
++                }
++                final ActivityAssistInfo top = visible.get(0);
++                if (top.getUserId() != userId || top.getActivityToken() != activityToken
++                        || !SMARTISAN_RECORDER_ENTRY.equals(top.getComponentName())) {
++                    return null;
++                }
++                final MediaProjection recorderProjection = createProjectionInternal(uid,
++                        SMARTISAN_RECORDER_PACKAGE, MediaProjectionManager.TYPE_SCREEN_CAPTURE,
++                        false, user, DEFAULT_DISPLAY);
++                recorderProjection.limitToSmartisanRecorder();
++                return recorderProjection;
++            } catch (NameNotFoundException e) {
++                throw new SecurityException("System recorder required", e);
++            } finally {
++                Binder.restoreCallingIdentity(identity);
++            }
++        }
++
+         @Override // Binder call
+         @EnforcePermission(MANAGE_MEDIA_PROJECTION)
+         public IMediaProjection getProjection(int processUid, String packageName) {
+@@ -1058,6 +1111,26 @@
+         private int mVirtualDisplayId = INVALID_DISPLAY;
+         // The associated session details already sent to WindowManager.
+         private ContentRecordingSession mSession;
++        @GuardedBy("mLock")
++        private boolean mSmartisanRecorder;
++        @GuardedBy("mLock")
++        private boolean mSmartisanRecorderExpired;
++
++        private void limitToSmartisanRecorder() {
++            synchronized (mLock) {
++                mSmartisanRecorder = true;
++            }
++            mHandler.postDelayed(() -> {
++                synchronized (mLock) {
++                    if (mCountStarts != 0) {
++                        return;
++                    }
++                    mSmartisanRecorderExpired = true;
++                }
++                mActivityManagerInternal.notifyMediaProjectionEvent(uid, asBinder(),
++                        MEDIA_PROJECTION_TOKEN_EVENT_DESTROYED);
++            }, SMARTISAN_RECORDER_START_TIMEOUT_MS);
++        }
+
+         MediaProjection(
+                 int type,
+@@ -1137,6 +1210,10 @@
+             final boolean hasFGS = mActivityManagerInternal.hasRunningForegroundService(
+                     uid, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+             synchronized (mLock) {
++                if (mSmartisanRecorder && (mSmartisanRecorderExpired
++                        || Binder.getCallingUid() != uid)) {
++                    throw new SecurityException("Recorder session is expired or caller changed");
++                }
+                 if (isCurrentProjection(asBinder())) {
+                     Slog.w(TAG, "UID " + Binder.getCallingUid()
+                             + " attempted to start already started MediaProjection");

@@ -28,6 +28,9 @@ case "${2:-}" in
             [[ $# == 4 ]]
             goal=framework-res
             package=soong/.intermediates/frameworks/base/core/res/framework-res/android_common/framework-res.apk
+        elif [[ "${4:-}" == --framework-services-only ]]; then
+            [[ $# == 4 ]]
+            goal=framework-services
         else
             [[ $# == 3 ]]
         fi
@@ -94,6 +97,10 @@ set -u
 if [[ "$SOS_PREPARE_ONLY" == --prepare-only ]]; then
     exit 0
 fi
+if [[ "$SOS_BUILD_GOAL" == framework-services ]]; then
+    m -j"$R1_BUILD_SOONG_JOBS" framework-minus-apex services
+    exit 0
+fi
 touch "$R1_BUILD_OUTPUT/target-files-start"
 m -j"$R1_BUILD_SOONG_JOBS" "$SOS_BUILD_GOAL"
 if [[ "$SOS_BUILD_GOAL" == target-files-package ]]; then
@@ -103,7 +110,7 @@ else
 fi
 BUILD
 
-if [[ "$prepare_only" == --prepare-only || "$goal" == framework-res ]]; then
+if [[ "$prepare_only" == --prepare-only || "$goal" != target-files-package ]]; then
     exit 0
 fi
 source_zip="$overlay/out-upper/$package"

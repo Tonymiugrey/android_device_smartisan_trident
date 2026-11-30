@@ -14,7 +14,6 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
-import android.media.projection.MediaProjectionConfig;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.UserManager;
@@ -51,14 +50,14 @@ public final class DarwinPhoneProjection {
         this.notificationId = notificationId;
     }
 
-    /** Call from the currently shown, same-user private consent Activity, not the old service. */
+    /** Requests a system ScreenCast session from the private foreground recording activity. */
     public static Intent request(Activity visible) {
         onMain();
         if (visible == null || visible.isFinishing() || !userReady(visible, true)) return null;
         Display display = visible.getDisplay();
         if (display == null || display.getDisplayId() != Display.DEFAULT_DISPLAY) return null;
         MediaProjectionManager manager = visible.getSystemService(MediaProjectionManager.class);
-        return manager == null ? null : manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay());
+        return manager == null ? null : manager.createSmartisanRecorderResult(visible);
     }
 
     /**
