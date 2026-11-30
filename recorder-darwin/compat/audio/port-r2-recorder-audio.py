@@ -193,7 +193,7 @@ def adapt_settings(tree):
 """)
 
 
-def restore_stock_brush(tree):
+def restore_stock_recording_controls(tree):
     manager = f"L{SETTINGS_ENTRY.with_suffix('')};"
     ui = TITLE_WINDOW.parent
     title = f"L{TITLE_WINDOW.with_suffix('')};"
@@ -247,9 +247,13 @@ def restore_stock_brush(tree):
     :no_paint_surface
     new-instance v0, {title}"""))
 
+    disabled_recording_controls = "    const/4 v0, 0x0\n\n" + "".join(
+        f"    iget-object v1, p0, {title}->mBtnRed{control}:Landroid/widget/CheckBox;\n\n"
+        "    invoke-virtual {v1, v0}, Landroid/widget/CheckBox;->setEnabled(Z)V\n\n"
+        for control in ("Brush", "Camera")
+    )
     edit(tree / TITLE_WINDOW, "initRedLayout(Landroid/view/ViewGroup;)V",
-         lambda code: replace_once(code, f"    iget-object v1, p0, {title}->mBtnRedBrush:Landroid/widget/CheckBox;\n\n"
-            "    invoke-virtual {v1, v0}, Landroid/widget/CheckBox;->setEnabled(Z)V\n\n", ""))
+         lambda code: replace_once(code, disabled_recording_controls, ""))
     edit(tree / SETTINGS_ENTRY, "brushButtonClicked(ZI)V",
          lambda code: replace_once(code, "    .registers 5\n", f"""    .registers 5
 
@@ -454,7 +458,7 @@ def replace_bridge(apk, work, destination):
             (tree / member).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(imported / member, tree / member)
         adapt_settings(tree)
-        restore_stock_brush(tree)
+        restore_stock_recording_controls(tree)
         adapt_capture_entry(tree)
         # A launcher tap can reopen the idle stock panel hidden by its settings page.
         edit(tree / PHONE_ENTRY, "alreadyOwned(Landroid/app/Service;I)Z",
