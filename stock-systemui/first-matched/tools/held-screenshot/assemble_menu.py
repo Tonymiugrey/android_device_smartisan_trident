@@ -26,6 +26,10 @@ NOTIFICATION_WRAPPER = NOTIFICATION_INFLATER.with_name("NotificationHeaderViewWr
 NOTIFICATION_VIEW_WRAPPER = NOTIFICATION_INFLATER.with_name("NotificationViewWrapper.smali")
 NOTIFICATION_UTIL = SYSTEM_UI / "util/NotificationUtil.smali"
 BITMAP_UTIL = NOTIFICATION_UTIL.with_name("BitmapUtil.smali")
+SCREENSHOT_TILE = SYSTEM_UI / "qs/tiles/ScreenshotTile.smali"
+SCREENSHOT_TILE_RELEASE = SCREENSHOT_TILE.with_name("ScreenshotTile$2.smali")
+SHORT_SCREENSHOT_VISUAL = SCREENSHOT / "r1standard/R1ShortSavedVisual.smali"
+SAVED_SCREENSHOT_PREVIEW = SCREENSHOT / "r1standard/R1LegacySavedPreview$Slot.smali"
 METHOD = re.compile(r"(?ms)^\.method .*?^\.end method$")
 DEX = re.compile(r"classes(\d*)\.dex$")
 SIGNATURE = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:RSA|SF|DSA|EC))", re.I)
@@ -72,6 +76,34 @@ def adapt_feedback(tree):
                 "<init>(Landroid/content/Context;Z)V", (
         ("    const/16 v5, 0x7e0\n", "    const/16 v5, 0x7f4\n"),
         ("    const/16 v5, 0x7e4\n", "    const/16 v5, 0x7f4\n"),
+    ))
+    path = tree / SHORT_SCREENSHOT_VISUAL
+    source = path.read_text()
+    assert source.count("0x7d8") == 2, SHORT_SCREENSHOT_VISUAL
+    path.write_text(source.replace("0x7d8", "0x7f4"))
+
+    # Only elevate the unleased preview. The scroll lease validates the original
+    # TYPE_SYSTEM_DIALOG context, including the focus and secure window flags.
+    edit_method(tree / SAVED_SCREENSHOT_PREVIEW, "open()Z", (
+        ("    const/16 v4, 0x7d8\n", "    const/16 v4, 0x7f4\n"),
+        ("""    const/16 v5, 0x8
+
+    if-eqz v4, :cond_68
+""", """    if-nez v4, :r1_leased_preview
+
+    invoke-virtual {v0}, Landroid/app/Dialog;->getWindow()Landroid/view/Window;
+
+    move-result-object v4
+
+    const/16 v5, 0x7f4
+
+    invoke-virtual {v4, v5}, Landroid/view/Window;->setType(I)V
+
+    goto :cond_68
+
+    :r1_leased_preview
+    const/16 v5, 0x8
+"""),
     ))
 
     # The original R1 text layout adds 18 x 10 dp inside the nine-patch.
@@ -176,6 +208,53 @@ def adapt_feedback(tree):
 
 """, ""),
     ))
+
+
+def adapt_screenshot_tile(tree):
+    # The stock tile collapses the panel, then lets the old chord timeout elapse.
+    # Keep that interval, and dispatch A15's screenshot key instead of menu/volume.
+    edit_method(tree / SCREENSHOT_TILE, "handleScreenshot(I)V", (
+        ("""    iget-object v2, p0, Lcom/android/systemui/qs/tiles/ScreenshotTile;->mUiHandler:Landroid/os/Handler;
+
+    new-instance v3, Lcom/android/systemui/qs/tiles/ScreenshotTile$1;
+
+    invoke-direct {v3, p0, v0, v1}, Lcom/android/systemui/qs/tiles/ScreenshotTile$1;-><init>(Lcom/android/systemui/qs/tiles/ScreenshotTile;J)V
+
+    .line 157
+    int-to-long v4, p1
+
+    .line 151
+    invoke-virtual {v2, v3, v4, v5}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
+
+    .line 159
+""", ""),
+    ))
+
+    tile = "Lcom/android/systemui/qs/tiles/ScreenshotTile;"
+    callback = "Lcom/android/systemui/qs/tiles/ScreenshotTile$2;"
+    path = tree / SCREENSHOT_TILE_RELEASE
+    source = path.read_text()
+    previous = methods(source)["run()V"]
+    path.write_text(source.replace(previous, f""".method public run()V
+    .registers 10
+
+    iget-object v0, p0, {callback}->this$0:{tile}
+    invoke-static {{}}, Landroid/os/SystemClock;->uptimeMillis()J
+    move-result-wide v4
+    move-wide v6, v4
+    const/4 v1, 0x0
+    const/16 v2, 0x13e
+    const/4 v3, 0x0
+    const/4 v8, 0x1
+    invoke-virtual/range {{v0 .. v8}}, {tile}->sendEvent(IIIJJZ)V
+
+    const/4 v1, 0x1
+    invoke-virtual/range {{v0 .. v8}}, {tile}->sendEvent(IIIJJZ)V
+
+    const/4 v1, 0x0
+    invoke-static {{v0, v1}}, {tile}->-set0({tile}Z)Z
+    return-void
+.end method""", 1))
 
 
 def adapt_notification_icons(tree):
@@ -465,6 +544,7 @@ def build_primary(checkout, apk, work):
     for name in ("GlobalScreenshot.smali", "R1CropSurface.smali"):
         copyfile(menu / name, tree / SCREENSHOT / name)
     adapt_feedback(tree)
+    adapt_screenshot_tile(tree)
     adapt_notification_icons(tree)
     for name, previous in originals.items():
         current = methods((tree / SCREENSHOT / name).read_text())
@@ -477,7 +557,9 @@ def build_primary(checkout, apk, work):
     run(*command, tools / "baksmali.jar", "d", "-a", "35", "-j", "2", after, "-o", readback)
     changed = {SCREENSHOT / p for p in (*REVIEW_CLASSES, "GlobalScreenshot.smali", "R1CropSurface.smali", PREPARED)}
     changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER, NOTIFICATION_TASK, BITMAP_UTIL,
-                    NOTIFICATION_WRAPPER, NOTIFICATION_VIEW_WRAPPER, NOTIFICATION_UTIL))
+                    NOTIFICATION_WRAPPER, NOTIFICATION_VIEW_WRAPPER, NOTIFICATION_UTIL,
+                    SCREENSHOT_TILE, SCREENSHOT_TILE_RELEASE,
+                    SHORT_SCREENSHOT_VISUAL, SAVED_SCREENSHOT_PREVIEW))
     assert set(original) | changed == {p.relative_to(readback) for p in readback.rglob("*.smali")}
     for path in original.keys() - changed:
         emitted = readback / path
