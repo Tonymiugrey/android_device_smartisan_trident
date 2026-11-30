@@ -907,6 +907,7 @@ public class FileProvider {
     nfc_wrapper = "com/smartisan/gallery/app/NfcWrapper.smali"
     photo_sharing = "com/smartisan/gallery/util/ShareUtil.smali"
     album_fragment = "com/smartisan/gallery/app/AlbumFragment.smali"
+    photo_fragment = "com/smartisan/gallery/app/PhotoFragment.smali"
 
     def adapt_gallery_runtime(tree):
         fragment = tree / album_fragment
@@ -925,7 +926,7 @@ public class FileProvider {
                                       + sidebar_available.replace("v0", "v1")
                                       + "    if-eqz v1, :cond_4c\n"))
         fragment.write_text(fragment.read_text() + """
-.method private static hasSidebarDrag()Z
+.method static hasSidebarDrag()Z
     .registers 2
 
     :try_start
@@ -947,6 +948,18 @@ public class FileProvider {
     return v0
 .end method
 """)
+
+        # Photo preview has its own sidebar route, shared by pressure and long press.
+        edit(tree / photo_fragment,
+             "dragWithHandleForceTouch(Lcom/smartisan/gallery/data/MediaSet;Z)Z",
+             lambda body: replace_once(body, "    .line 1\n", f"""    invoke-static {{}}, {owner}->hasSidebarDrag()Z
+    move-result v0
+    if-nez v0, :sidebar_available
+    return v0
+
+    :sidebar_available
+    .line 1
+"""))
 
         old = "    invoke-static {p0}, Landroid/app/SmtPCUtils;->isPcMode(Landroid/content/Context;)Z"
         new = """    invoke-static {p0}, Lc/j/b/f/b/b;->a(Landroid/content/Context;)Landroid/view/Display;
@@ -1318,7 +1331,7 @@ public class FileProvider {
     runtime_changes = {display_util, gallery_utils, accessibility_view, accessibility_helper,
                        media_receiver, video_player, status_bar_receiver, media_sync, gallery_view,
                        storage_utils, album_move_task, navigation_insets, bucket_cache,
-                       fixed_navigation, nfc_wrapper, photo_sharing, album_fragment}
+                       fixed_navigation, nfc_wrapper, photo_sharing, album_fragment, photo_fragment}
     runtime_changes.update(f"com/smartisan/gallery/app/InputBucketDialog{suffix}.smali"
                            for suffix in ("", "$1", "$2", "$8"))
     prepare(editor_apk, editor_digest, adapt_gallery_runtime, runtime_changes, candidate,
