@@ -30,6 +30,7 @@ SCREENSHOT_TILE = SYSTEM_UI / "qs/tiles/ScreenshotTile.smali"
 SCREENSHOT_TILE_RELEASE = SCREENSHOT_TILE.with_name("ScreenshotTile$2.smali")
 SHORT_SCREENSHOT_VISUAL = SCREENSHOT / "r1standard/R1ShortSavedVisual.smali"
 SAVED_SCREENSHOT_PREVIEW = SCREENSHOT / "r1standard/R1LegacySavedPreview$Slot.smali"
+SAVED_SCREENSHOT_PREVIEW_HOST = SAVED_SCREENSHOT_PREVIEW.with_name("R1LegacySavedPreview.smali")
 EDITOR_PROVIDER = SCREENSHOT / "r1port/SosEditProvider.smali"
 METHOD = re.compile(r"(?ms)^\.method .*?^\.end method$")
 DEX = re.compile(r"classes(\d*)\.dex$")
@@ -125,7 +126,18 @@ def adapt_feedback(tree):
     const/16 v5, 0x8
 """),
     ))
+    # PhoneWindow.setTitle does not update the LayoutParams title on A15.
+    # The scroll lease matches the actual WindowManager title.
+    edit_method(tree / SAVED_SCREENSHOT_PREVIEW_HOST,
+                "configure(Landroid/view/Window;Ljava/lang/String;)V", (
+        ("    invoke-virtual {p0, p1}, Landroid/view/Window;->setTitle(Ljava/lang/CharSequence;)V\n",
+         """    invoke-virtual {p0, p1}, Landroid/view/Window;->setTitle(Ljava/lang/CharSequence;)V
 
+    invoke-virtual {p0}, Landroid/view/Window;->getAttributes()Landroid/view/WindowManager$LayoutParams;
+    move-result-object v0
+    invoke-virtual {v0, p1}, Landroid/view/WindowManager$LayoutParams;->setTitle(Ljava/lang/CharSequence;)V
+"""),
+    ))
     # The original R1 text layout adds 18 x 10 dp inside the nine-patch.
     # Android 15's app icon shares that content area when it is visible.
     background = "    invoke-virtual {p1, p0}, Landroid/view/View;->setBackground(Landroid/graphics/drawable/Drawable;)V\n"
@@ -580,7 +592,8 @@ def build_primary(checkout, apk, work):
     changed.update((TOAST_ARTWORK, NOTIFICATION_INFLATER, NOTIFICATION_TASK, BITMAP_UTIL,
                     NOTIFICATION_WRAPPER, NOTIFICATION_VIEW_WRAPPER, NOTIFICATION_UTIL,
                     SCREENSHOT_TILE, SCREENSHOT_TILE_RELEASE,
-                    SHORT_SCREENSHOT_VISUAL, SAVED_SCREENSHOT_PREVIEW, EDITOR_PROVIDER))
+                    SHORT_SCREENSHOT_VISUAL, SAVED_SCREENSHOT_PREVIEW,
+                    SAVED_SCREENSHOT_PREVIEW_HOST, EDITOR_PROVIDER))
     assert set(original) | changed == {p.relative_to(readback) for p in readback.rglob("*.smali")}
     for path in original.keys() - changed:
         emitted = readback / path
