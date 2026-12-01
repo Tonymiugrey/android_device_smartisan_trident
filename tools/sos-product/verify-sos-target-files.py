@@ -265,7 +265,7 @@ def main():
         ):
             read_package(package, name, args.release_inputs / source, core_only,
                          asset_prefix="assets/stock_filters/" if name == gallery else None,
-                         verify_payload=name in (gallery, editor, recorder))
+                         verify_payload=name in (gallery, editor, recorder, systemui))
         check_dex_classes(package, gallery, (b"Lcom/android/gallery3d/photoeditor/StockPhotoEditorShare;",))
         check_dex_classes(package, library, (
             b"Lsmartisanos/api/VibratorSmt;",
@@ -324,7 +324,9 @@ def main():
                 (systemui, "com/android/systemui/screenshot/r1standard/R1LegacySavedPreview$Slot",
                  "open()Z", ("0x7f4", "->createWindowContext", "->setType", "->addFlags", "->chrome:")),
                 (systemui, "com/android/systemui/screenshot/r1standard/R1LegacySavedPreview",
-                 "configure(Landroid/view/Window;Ljava/lang/String;)V", ("0x7d8", "->setType")),
+                 "configure(Landroid/view/Window;Ljava/lang/String;)V",
+                 ("0x7d8", "->setType", "Window;->getAttributes",
+                  "LayoutParams;->setTitle(Ljava/lang/CharSequence;)V")),
                 (systemui, "com/android/systemui/screenshot/r1standard/R1LongCapture",
                  "probe(Landroid/content/Context;IILjava/util/function/BooleanSupplier;)Lcom/android/systemui/screenshot/r1standard/R1LongCapture;",
                  ("0x7d8", "->createWindowContext")),
